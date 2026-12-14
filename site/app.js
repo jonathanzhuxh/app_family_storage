@@ -295,6 +295,14 @@ function getLowStockItems() {
   return items.filter(isLowStock);
 }
 
+function isNoRestock(it) {
+  return parseNonNegInt(it?.minQty, 1) === 0;
+}
+
+function getNoRestockItems() {
+  return items.filter(isNoRestock);
+}
+
 function addCategory(rawName) {
   const name = normalizeCategoryName(rawName);
   if (!name) {
@@ -407,31 +415,20 @@ function renderCategoryManageList() {
   });
 }
 
-function renderInventory() {
-  const listEl = document.getElementById('inventoryList');
-  const statsEl = document.getElementById('inventoryStats');
-  const lowCount = getLowStockItems().length;
-  if (statsEl) {
-    statsEl.textContent = `共 ${items.length} 种日用品 · ${categories.length} 个分类 · ${lowCount} 项低库存待补货`;
-  }
+function matchesSearch(it, q) {
+  if (!q) return true;
+  const hay = `${it.name} ${it.category} ${it.qtyDetail} ${it.openedDetail} ${it.note}`.toLowerCase();
+  return hay.includes(q);
+}
 
-  const q = searchQuery.trim().toLowerCase();
-  const filtered = items.filter((it) => {
-    if (selectedCategory && it.category !== selectedCategory) return false;
-    if (q) {
-      const hay = `${it.name} ${it.category} ${it.qtyDetail} ${it.openedDetail} ${it.note}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-
+function renderItemGrid(listEl, list, emptyMsg) {
   if (!listEl) return;
-  if (!filtered.length) {
-    listEl.innerHTML = '<div class="empty-state">当前筛选条件下暂无物品。点击右上角「+ 新增」添加日用品。</div>';
+  if (!list.length) {
+    listEl.innerHTML = `<div class="empty-state">${escapeHtml(emptyMsg)}</div>`;
     return;
   }
 
-  listEl.innerHTML = filtered
+  listEl.innerHTML = list
     .map((it) => {
       const isLow = isLowStock(it);
       const minText = it.minQty > 0 ? `总阈值 ${escapeHtml(it.minQty)}` : '不补货';
@@ -517,6 +514,8 @@ function renderInventory() {
       input.value = next;
       saveLocalItems();
       renderRestock();
+      if (listEl.id === 'inventoryList') renderNoRestock();
+      else renderInventory();
       const label = field === 'openedDetail' ? '拆封补充' : '库存补充';
       if (cachedPat) {
         writeBackToMetaObsidian();
@@ -533,6 +532,46 @@ function renderInventory() {
   listEl.querySelectorAll('[data-delete]').forEach((btn) => {
     btn.addEventListener('click', () => deleteItem(btn.dataset.delete));
   });
+}
+
+function renderInventory() {
+  const listEl = document.getElementById('inventoryList');
+  const statsEl = document.getElementById('inventoryStats');
+  const lowCount = getLowStockItems().length;
+  if (statsEl) {
+    statsEl.textContent = `共 ${items.length} 种日用品 · ${categories.length} 个分类 · ${lowCount} 项低库存待补货`;
+  }
+
+  const q = searchQuery.trim().toLowerCase();
+  const filtered = items.filter((it) => {
+    if (selectedCategory && it.category !== selectedCategory) return false;
+    return matchesSearch(it, q);
+  });
+
+  renderItemGrid(listEl, filtered, '当前筛选条件下暂无物品。点击右上角「+ 新增」添加日用品。');
+}
+
+function renderNoRestock() {
+  const listEl = document.getElementById('noRestockList');
+  const badgeEl = document.getElementById('noRestockBadge');
+  const statsEl = document.getElementById('noRestockStats');
+  const noRestockItems = getNoRestockItems();
+
+  if (badgeEl) {
+    badgeEl.textContent = String(noRestockItems.length);
+    badgeEl.classList.toggle('hidden', noRestockItems.length === 0);
+  }
+  if (statsEl) {
+    statsEl.textContent = `共 ${noRestockItems.length} 项低库存阈值为 0（后续不再补货）的物品。`;
+  }
+
+  const q = searchQuery.trim().toLowerCase();
+  const filtered = noRestockItems.filter((it) => matchesSearch(it, q));
+  renderItemGrid(
+    listEl,
+    filtered,
+    noRestockItems.length ? '当前搜索条件下暂无不补货物品。' : '暂无阈值为 0 的不补货物品。',
+  );
 }
 
 function renderRestock() {
@@ -553,36 +592,27 @@ function renderRestock() {
 
   listEl.innerHTML = lowItems
     .map((it) => {
-      const suggestedAdd = Math.max(1, Number(it.minQty) * 2 - getTotalQty(it));
       const qtyDetailText = it.qtyDetail ? `（${escapeHtml(it.qtyDetail)}）` : '';
       const openedPart =
         it.openedQty > 0 || it.openedDetail
           ? ` · 拆封 ${escapeHtml(it.openedQty)} ${escapeHtml(it.unit)}${it.openedDetail ? `（${escapeHtml(it.openedDetail)}）` : ''}`
           : '';
       return `
-        <article class="restock-card">
-          <div class="restock-info">
-            <h3>${escapeHtml(it.name)}</h3>
-            <div class="restock-meta">
-              ${escapeHtml(it.category)} · 库存 <strong>${escapeHtml(it.qty)} ${escapeHtml(it.unit)}</strong>${qtyDetailText}${openedPart}（阈值 ${escapeHtml(it.minQty)}）${it.note ? ` · ${escapeHtml(it.note)}` : ''}
-            </div>
-          </div>
-          <button type="button" class="btn-primary" data-restock="${escapeHtml(it.id)}" data-add="${suggestedAdd}">
-            已买 (+${suggestedAdd}${escapeHtml(it.unit)})
-          </button>
-        </article>
+        <button type="button" class="restock-card" data-open-item="${escapeHtml(it.id)}">
+          <span class="restock-info">
+            <span class="restock-title">${escapeHtml(it.name)}</span>
+            <span class="restock-meta">
+              ${escapeHtml(it.category)} · 库存 <strong>${escapeHtml(it.qty)} ${escapeHtml(it.unit)}</strong>${qtyDetailText}${openedPart}（总阈值 ${escapeHtml(it.minQty)}）${it.note ? ` · ${escapeHtml(it.note)}` : ''}
+            </span>
+          </span>
+          <span class="restock-arrow" aria-hidden="true">→</span>
+        </button>
       `;
     })
     .join('');
 
-  listEl.querySelectorAll('[data-restock]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const item = items.find((x) => x.id === btn.dataset.restock);
-      if (!item) return;
-      const add = Number(btn.dataset.add) || 1;
-      item.qty = Number(item.qty) + add;
-      persistAndSync(`已补货「${item.name}」+${add}${item.unit}，当前库存 ${item.qty}${item.unit}`);
-    });
+  listEl.querySelectorAll('[data-open-item]').forEach((btn) => {
+    btn.addEventListener('click', () => openItemModal(btn.dataset.openItem));
   });
 }
 
@@ -590,6 +620,7 @@ function renderAll() {
   renderFilters();
   renderInventory();
   renderRestock();
+  renderNoRestock();
   renderCategoryManageList();
   updateSyncBadge();
 }
@@ -668,8 +699,12 @@ function bindEvents() {
 
   document.getElementById('searchInput')?.addEventListener('input', (e) => {
     searchQuery = e.target.value;
-    if (activeTab !== 'inventory') switchTab('inventory');
-    renderInventory();
+    if (activeTab === 'no-restock') {
+      renderNoRestock();
+    } else {
+      if (activeTab !== 'inventory') switchTab('inventory');
+      renderInventory();
+    }
   });
 
   document.getElementById('manageCategoriesBtn')?.addEventListener('click', openCategoryModal);

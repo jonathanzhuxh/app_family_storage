@@ -22,9 +22,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=6">
+  <link rel="stylesheet" href="./site/app.css?v=7">
   <link rel="stylesheet" href="/private/project-shell.css?v=3">
-  <script type="module" src="./site/app.js?v=6"></script>
+  <script type="module" src="./site/app.js?v=7"></script>
 </head>
 <body class="private-project">
   <section id="authGate" aria-label="Family Storage 身份验证">
@@ -69,6 +69,7 @@
         <div class="subnav-tabs">
           <button type="button" class="subnav-tab active" data-tab="inventory">库存清单</button>
           <button type="button" class="subnav-tab" data-tab="restock">待补货 <span class="tab-badge hidden" id="restockBadge">0</span></button>
+          <button type="button" class="subnav-tab" data-tab="no-restock">不补货 <span class="tab-badge tab-badge-muted hidden" id="noRestockBadge">0</span></button>
           <button type="button" class="subnav-tab" data-tab="sync">同步设置</button>
         </div>
         <label class="nav-search-box" for="searchInput">
@@ -107,14 +108,25 @@
         <header class="section-head">
           <div>
             <h1 class="section-title">待补货清单</h1>
-            <p class="section-subtitle">总计（库存 + 拆封）≤ 低库存阈值（且阈值 > 0）的日用品会自动汇总于此；阈值为 0 表示不再补货。</p>
+            <p class="section-subtitle">总计（库存 + 拆封）≤ 低库存阈值（且阈值 > 0）的日用品会自动汇总于此，点击卡片即可查看或编辑详情。</p>
           </div>
           <button type="button" id="copyRestockBtn" class="btn-secondary">复制清单</button>
         </header>
         <div class="restock-list" id="restockList"></div>
       </section>
 
-      <!-- 视图 3：Obsidian 同步设置 -->
+      <!-- 视图 3：不补货清单 -->
+      <section class="view-section hidden" id="view-no-restock" aria-label="不补货清单">
+        <header class="section-head">
+          <div>
+            <h1 class="section-title">不补货清单</h1>
+            <p class="section-subtitle" id="noRestockStats">低库存阈值为 0（后续不再补货）的物品会汇总于此。</p>
+          </div>
+        </header>
+        <div class="item-grid" id="noRestockList"></div>
+      </section>
+
+      <!-- 视图 4：Obsidian 同步设置 -->
       <section class="view-section hidden" id="view-sync" aria-label="同步设置">
         <header class="section-head">
           <div>
