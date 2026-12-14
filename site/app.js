@@ -69,7 +69,9 @@ function normalizeItem(it, idx = 0) {
     name: String(it?.name || '未命名物品').trim(),
     category: normalizeCategoryName(it?.category) || '日用',
     qty: parseNonNegInt(it?.qty, 0),
+    qtyDetail: String(it?.qtyDetail || '').trim().slice(0, 80),
     openedQty: parseNonNegInt(it?.openedQty, 0),
+    openedDetail: String(it?.openedDetail || '').trim().slice(0, 80),
     unit: String(it?.unit || '件').trim(),
     minQty: parseNonNegInt(it?.minQty, 1),
     note: String(it?.note || '').trim(),
@@ -202,11 +204,11 @@ function serializeInventoryMarkdown(list, catList = categories) {
     '',
     '> 由 **Family Storage**（`app_family_storage`）与 `meta_obsidian` 双向联动维护。可直接在此表格中编辑，提交后自动加密同步至手机端 PWA。',
     '',
-    '| ID | 物品名称 | 分类 | 库存 | 拆封 | 单位 | 低库存阈值 | 备注 |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| ID | 物品名称 | 分类 | 库存 | 库存补充 | 拆封 | 拆封补充 | 单位 | 低库存阈值 | 备注 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   const rows = list.map((it) =>
-    `| ${sanitizeCell(it.id)} | ${sanitizeCell(it.name)} | ${sanitizeCell(it.category)} | ${parseNonNegInt(it.qty, 0)} | ${parseNonNegInt(it.openedQty, 0)} | ${sanitizeCell(it.unit)} | ${parseNonNegInt(it.minQty, 0)} | ${sanitizeCell(it.note)} |`,
+    `| ${sanitizeCell(it.id)} | ${sanitizeCell(it.name)} | ${sanitizeCell(it.category)} | ${parseNonNegInt(it.qty, 0)} | ${sanitizeCell(it.qtyDetail)} | ${parseNonNegInt(it.openedQty, 0)} | ${sanitizeCell(it.openedDetail)} | ${sanitizeCell(it.unit)} | ${parseNonNegInt(it.minQty, 0)} | ${sanitizeCell(it.note)} |`,
   );
   return [...header, ...rows, ''].join('\n');
 }
@@ -414,7 +416,7 @@ function renderInventory() {
   const filtered = items.filter((it) => {
     if (selectedCategory && it.category !== selectedCategory) return false;
     if (q) {
-      const hay = `${it.name} ${it.category} ${it.note}`.toLowerCase();
+      const hay = `${it.name} ${it.category} ${it.qtyDetail} ${it.openedDetail} ${it.note}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -447,27 +449,33 @@ function renderInventory() {
           </div>
           ${it.note ? `<p class="item-note">${escapeHtml(it.note)}</p>` : ''}
           <div class="item-controls">
-            <div class="qty-row">
-              <div class="qty-row-label">
-                <span class="qty-row-title">库存</span>
-                <span class="qty-row-sub">${minText}</span>
+            <div class="qty-block">
+              <div class="qty-row">
+                <div class="qty-row-label">
+                  <span class="qty-row-title">库存</span>
+                  <span class="qty-row-sub">${minText}</span>
+                </div>
+                <div class="qty-stepper">
+                  <button type="button" class="step-btn" data-field="qty" data-delta="-1" data-id="${escapeHtml(it.id)}" aria-label="减少库存"${it.qty <= 0 ? ' disabled' : ''}>−</button>
+                  <div class="qty-readout">${escapeHtml(it.qty)} <span class="qty-unit">${escapeHtml(it.unit)}</span></div>
+                  <button type="button" class="step-btn" data-field="qty" data-delta="1" data-id="${escapeHtml(it.id)}" aria-label="增加库存">+</button>
+                </div>
               </div>
-              <div class="qty-stepper">
-                <button type="button" class="step-btn" data-field="qty" data-delta="-1" data-id="${escapeHtml(it.id)}" aria-label="减少库存"${it.qty <= 0 ? ' disabled' : ''}>−</button>
-                <div class="qty-readout">${escapeHtml(it.qty)} <span class="qty-unit">${escapeHtml(it.unit)}</span></div>
-                <button type="button" class="step-btn" data-field="qty" data-delta="1" data-id="${escapeHtml(it.id)}" aria-label="增加库存">+</button>
-              </div>
+              <input type="text" class="qty-detail-input" data-detail-field="qtyDetail" data-id="${escapeHtml(it.id)}" value="${escapeHtml(it.qtyDetail)}" placeholder="库存补充（选填，如：30粒/板）" maxlength="80" aria-label="${escapeHtml(it.name)} 库存补充">
             </div>
-            <div class="qty-row">
-              <div class="qty-row-label">
-                <span class="qty-row-title">拆封</span>
-                <span class="qty-row-sub">在用</span>
+            <div class="qty-block">
+              <div class="qty-row">
+                <div class="qty-row-label">
+                  <span class="qty-row-title">拆封</span>
+                  <span class="qty-row-sub">在用</span>
+                </div>
+                <div class="qty-stepper">
+                  <button type="button" class="step-btn" data-field="openedQty" data-delta="-1" data-id="${escapeHtml(it.id)}" aria-label="减少拆封"${it.openedQty <= 0 ? ' disabled' : ''}>−</button>
+                  <div class="qty-readout">${escapeHtml(it.openedQty)} <span class="qty-unit">${escapeHtml(it.unit)}</span></div>
+                  <button type="button" class="step-btn" data-field="openedQty" data-delta="1" data-id="${escapeHtml(it.id)}" aria-label="增加拆封">+</button>
+                </div>
               </div>
-              <div class="qty-stepper">
-                <button type="button" class="step-btn" data-field="openedQty" data-delta="-1" data-id="${escapeHtml(it.id)}" aria-label="减少拆封"${it.openedQty <= 0 ? ' disabled' : ''}>−</button>
-                <div class="qty-readout">${escapeHtml(it.openedQty)} <span class="qty-unit">${escapeHtml(it.unit)}</span></div>
-                <button type="button" class="step-btn" data-field="openedQty" data-delta="1" data-id="${escapeHtml(it.id)}" aria-label="增加拆封">+</button>
-              </div>
+              <input type="text" class="qty-detail-input" data-detail-field="openedDetail" data-id="${escapeHtml(it.id)}" value="${escapeHtml(it.openedDetail)}" placeholder="拆封补充（选填，如：剩12粒）" maxlength="80" aria-label="${escapeHtml(it.name)} 拆封补充">
             </div>
           </div>
         </article>
@@ -486,6 +494,32 @@ function renderInventory() {
       item[field] = next;
       const label = field === 'openedQty' ? '拆封' : '库存';
       persistAndSync(`已更新「${item.name}」${label}为 ${next} ${item.unit}`);
+    });
+  });
+
+  listEl.querySelectorAll('[data-detail-field]').forEach((input) => {
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        input.blur();
+      }
+    });
+    input.addEventListener('change', () => {
+      const item = items.find((x) => x.id === input.dataset.id);
+      if (!item) return;
+      const field = input.dataset.detailField === 'openedDetail' ? 'openedDetail' : 'qtyDetail';
+      const next = input.value.trim().slice(0, 80);
+      if (next === (item[field] || '')) return;
+      item[field] = next;
+      input.value = next;
+      saveLocalItems();
+      renderRestock();
+      const label = field === 'openedDetail' ? '拆封补充' : '库存补充';
+      if (cachedPat) {
+        writeBackToMetaObsidian();
+      } else {
+        showToast(`已保存「${item.name}」${label}`, 'ok');
+      }
     });
   });
 
@@ -517,12 +551,17 @@ function renderRestock() {
   listEl.innerHTML = lowItems
     .map((it) => {
       const suggestedAdd = Math.max(1, Number(it.minQty) * 2 - Number(it.qty));
+      const qtyDetailText = it.qtyDetail ? `（${escapeHtml(it.qtyDetail)}）` : '';
+      const openedPart =
+        it.openedQty > 0 || it.openedDetail
+          ? ` · 拆封 ${escapeHtml(it.openedQty)} ${escapeHtml(it.unit)}${it.openedDetail ? `（${escapeHtml(it.openedDetail)}）` : ''}`
+          : '';
       return `
         <article class="restock-card">
           <div class="restock-info">
             <h3>${escapeHtml(it.name)}</h3>
             <div class="restock-meta">
-              ${escapeHtml(it.category)} · 库存 <strong>${escapeHtml(it.qty)} ${escapeHtml(it.unit)}</strong>${it.openedQty > 0 ? ` · 拆封 ${escapeHtml(it.openedQty)} ${escapeHtml(it.unit)}` : ''}（阈值 ${escapeHtml(it.minQty)}）${it.note ? ` · ${escapeHtml(it.note)}` : ''}
+              ${escapeHtml(it.category)} · 库存 <strong>${escapeHtml(it.qty)} ${escapeHtml(it.unit)}</strong>${qtyDetailText}${openedPart}（阈值 ${escapeHtml(it.minQty)}）${it.note ? ` · ${escapeHtml(it.note)}` : ''}
             </div>
           </div>
           <button type="button" class="btn-primary" data-restock="${escapeHtml(it.id)}" data-add="${suggestedAdd}">
@@ -586,7 +625,9 @@ function openItemModal(editId = '') {
   renderCategorySelect(existing ? existing.category : selectedCategory);
   hideQuickCategoryBox();
   document.getElementById('fieldQty').value = existing ? existing.qty : 1;
+  document.getElementById('fieldQtyDetail').value = existing ? existing.qtyDetail : '';
   document.getElementById('fieldOpenedQty').value = existing ? existing.openedQty : 0;
+  document.getElementById('fieldOpenedDetail').value = existing ? existing.openedDetail : '';
   document.getElementById('fieldUnit').value = existing ? existing.unit : '件';
   document.getElementById('fieldMinQty').value = existing ? existing.minQty : 1;
   document.getElementById('fieldNote').value = existing ? existing.note : '';
@@ -685,7 +726,9 @@ function bindEvents() {
       name: document.getElementById('fieldName').value.trim(),
       category,
       qty: parseNonNegInt(document.getElementById('fieldQty').value, 0),
+      qtyDetail: document.getElementById('fieldQtyDetail').value.trim().slice(0, 80),
       openedQty: parseNonNegInt(document.getElementById('fieldOpenedQty').value, 0),
+      openedDetail: document.getElementById('fieldOpenedDetail').value.trim().slice(0, 80),
       unit: document.getElementById('fieldUnit').value.trim() || '件',
       minQty: parseNonNegInt(document.getElementById('fieldMinQty').value, 0),
       note: document.getElementById('fieldNote').value.trim(),
@@ -715,10 +758,14 @@ function bindEvents() {
     const text =
       '【家庭待补货清单】\n' +
       low
-        .map(
-          (it) =>
-            `- [ ] ${it.name}（${it.category}，库存 ${it.qty}${it.unit}${it.openedQty > 0 ? `，拆封 ${it.openedQty}${it.unit}` : ''}${it.note ? `，${it.note}` : ''}）`,
-        )
+        .map((it) => {
+          const qtyExtra = it.qtyDetail ? `(${it.qtyDetail})` : '';
+          const openedExtra =
+            it.openedQty > 0 || it.openedDetail
+              ? `，拆封 ${it.openedQty}${it.unit}${it.openedDetail ? `(${it.openedDetail})` : ''}`
+              : '';
+          return `- [ ] ${it.name}（${it.category}，库存 ${it.qty}${it.unit}${qtyExtra}${openedExtra}${it.note ? `，${it.note}` : ''}）`;
+        })
         .join('\n');
     try {
       await navigator.clipboard.writeText(text);

@@ -22,9 +22,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=5">
+  <link rel="stylesheet" href="./site/app.css?v=6">
   <link rel="stylesheet" href="/private/project-shell.css?v=3">
-  <script type="module" src="./site/app.js?v=4"></script>
+  <script type="module" src="./site/app.js?v=5"></script>
 </head>
 <body class="private-project">
   <section id="authGate" aria-label="Family Storage 身份验证">
@@ -183,8 +183,18 @@
               <input type="number" id="fieldQty" class="text-input" min="0" step="1" value="1" required>
             </label>
             <label class="field-label">
+              <span>库存补充（选填）</span>
+              <input type="text" id="fieldQtyDetail" class="text-input" placeholder="例如：30粒/板" maxlength="80">
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field-label">
               <span>拆封 *</span>
               <input type="number" id="fieldOpenedQty" class="text-input" min="0" step="1" value="0" required>
+            </label>
+            <label class="field-label">
+              <span>拆封补充（选填）</span>
+              <input type="text" id="fieldOpenedDetail" class="text-input" placeholder="例如：剩12粒" maxlength="80">
             </label>
           </div>
           <div class="field-row">
