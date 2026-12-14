@@ -282,10 +282,13 @@ function persistAndSync(toastMsg) {
   }
 }
 
+function getTotalQty(it) {
+  return parseNonNegInt(it?.qty, 0) + parseNonNegInt(it?.openedQty, 0);
+}
+
 function isLowStock(it) {
   const minQty = Number(it?.minQty);
-  const qty = Number(it?.qty);
-  return Number.isFinite(minQty) && minQty > 0 && Number.isFinite(qty) && qty <= minQty;
+  return Number.isFinite(minQty) && minQty > 0 && getTotalQty(it) <= minQty;
 }
 
 function getLowStockItems() {
@@ -431,7 +434,7 @@ function renderInventory() {
   listEl.innerHTML = filtered
     .map((it) => {
       const isLow = isLowStock(it);
-      const minText = it.minQty > 0 ? `阈值 ${escapeHtml(it.minQty)}` : '不补货';
+      const minText = it.minQty > 0 ? `总阈值 ${escapeHtml(it.minQty)}` : '不补货';
       return `
         <article class="item-card${isLow ? ' is-low' : ''}">
           <div class="item-top">
@@ -550,7 +553,7 @@ function renderRestock() {
 
   listEl.innerHTML = lowItems
     .map((it) => {
-      const suggestedAdd = Math.max(1, Number(it.minQty) * 2 - Number(it.qty));
+      const suggestedAdd = Math.max(1, Number(it.minQty) * 2 - getTotalQty(it));
       const qtyDetailText = it.qtyDetail ? `（${escapeHtml(it.qtyDetail)}）` : '';
       const openedPart =
         it.openedQty > 0 || it.openedDetail
