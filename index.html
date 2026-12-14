@@ -22,9 +22,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=4">
+  <link rel="stylesheet" href="./site/app.css?v=5">
   <link rel="stylesheet" href="/private/project-shell.css?v=3">
-  <script type="module" src="./site/app.js?v=3"></script>
+  <script type="module" src="./site/app.js?v=4"></script>
 </head>
 <body class="private-project">
   <section id="authGate" aria-label="Family Storage 身份验证">
@@ -107,7 +107,7 @@
         <header class="section-head">
           <div>
             <h1 class="section-title">待补货清单</h1>
-            <p class="section-subtitle">当前库存 ≤ 低库存阈值的日用品会自动汇总于此。</p>
+            <p class="section-subtitle">库存 ≤ 低库存阈值（且阈值 > 0）的日用品会自动汇总于此；阈值为 0 表示不再补货。</p>
           </div>
           <button type="button" id="copyRestockBtn" class="btn-secondary">复制清单</button>
         </header>
@@ -177,17 +177,23 @@
               <button type="button" id="cancelQuickCategoryBtn" class="btn-secondary btn-compact">取消</button>
             </div>
           </div>
-          <div class="field-row three-col">
+          <div class="field-row">
             <label class="field-label">
-              <span>当前库存 *</span>
+              <span>库存 *</span>
               <input type="number" id="fieldQty" class="text-input" min="0" step="1" value="1" required>
             </label>
+            <label class="field-label">
+              <span>拆封 *</span>
+              <input type="number" id="fieldOpenedQty" class="text-input" min="0" step="1" value="0" required>
+            </label>
+          </div>
+          <div class="field-row">
             <label class="field-label">
               <span>单位 *</span>
               <input type="text" id="fieldUnit" class="text-input" placeholder="包/瓶/卷" value="件" required maxlength="10">
             </label>
             <label class="field-label">
-              <span>低库存阈值 *</span>
+              <span>低库存阈值（0 不补货）*</span>
               <input type="number" id="fieldMinQty" class="text-input" min="0" step="1" value="1" required>
             </label>
           </div>
