@@ -22,9 +22,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=2">
+  <link rel="stylesheet" href="./site/app.css?v=3">
   <link rel="stylesheet" href="/private/project-shell.css?v=3">
-  <script type="module" src="./site/app.js?v=2"></script>
+  <script type="module" src="./site/app.js?v=3"></script>
 </head>
 <body class="private-project">
   <section id="authGate" aria-label="Family Storage 身份验证">
@@ -76,7 +76,7 @@
             <circle cx="11" cy="11" r="7"/>
             <path d="m20 20-3.5-3.5"/>
           </svg>
-          <input type="search" id="searchInput" placeholder="搜索物品或位置…" aria-label="搜索物品或位置" autocomplete="off">
+          <input type="search" id="searchInput" placeholder="搜索物品或分类…" aria-label="搜索物品或分类" autocomplete="off">
         </label>
       </div>
     </nav>
@@ -95,10 +95,8 @@
         </header>
 
         <div class="filter-bar">
-          <div class="filter-group" id="locationFilters" aria-label="按房间筛选"></div>
-          <select id="categoryFilter" class="select-input" aria-label="按分类筛选">
-            <option value="">全部分类</option>
-          </select>
+          <div class="filter-group" id="categoryFilters" aria-label="按分类筛选"></div>
+          <button type="button" id="manageCategoriesBtn" class="btn-secondary filter-manage-btn">管理分类</button>
         </div>
 
         <div class="item-grid" id="inventoryList"></div>
@@ -167,33 +165,17 @@
             <span>物品名称 *</span>
             <input type="text" id="fieldName" class="text-input" placeholder="例如：抽纸、洗洁精" required maxlength="60">
           </label>
-          <div class="field-row">
-            <label class="field-label">
-              <span>房间位置 *</span>
-              <input type="text" id="fieldLocation" class="text-input" list="locationSuggestions" placeholder="例如：厨房" required maxlength="30">
-              <datalist id="locationSuggestions">
-                <option value="厨房"></option>
-                <option value="卫生间"></option>
-                <option value="储藏室"></option>
-                <option value="客厅"></option>
-                <option value="卧室"></option>
-                <option value="阳台"></option>
-              </datalist>
-            </label>
-            <label class="field-label">
-              <span>分类 *</span>
-              <input type="text" id="fieldCategory" class="text-input" list="categorySuggestions" placeholder="例如：纸品" required maxlength="30">
-              <datalist id="categorySuggestions">
-                <option value="纸品"></option>
-                <option value="清洁"></option>
-                <option value="洗护"></option>
-                <option value="母婴"></option>
-                <option value="宠物"></option>
-                <option value="饮品"></option>
-                <option value="食品"></option>
-                <option value="药品"></option>
-              </datalist>
-            </label>
+          <div class="field-label">
+            <label for="fieldCategory">分类 *</label>
+            <div class="category-select-row">
+              <select id="fieldCategory" class="select-input" required></select>
+              <button type="button" id="quickAddCategoryBtn" class="btn-secondary btn-compact">+ 新分类</button>
+            </div>
+            <div id="quickCategoryBox" class="quick-category-box hidden">
+              <input type="text" id="quickCategoryInput" class="text-input" placeholder="输入新分类名称" maxlength="30">
+              <button type="button" id="confirmQuickCategoryBtn" class="btn-primary btn-compact">添加</button>
+              <button type="button" id="cancelQuickCategoryBtn" class="btn-secondary btn-compact">取消</button>
+            </div>
           </div>
           <div class="field-row three-col">
             <label class="field-label">
@@ -214,13 +196,28 @@
             <input type="text" id="fieldNote" class="text-input" placeholder="品牌、规格或常买渠道（选填）" maxlength="100">
           </label>
           <div class="modal-footer">
-            <button type="button" id="deleteItemBtn" class="btn-danger hidden">删除</button>
             <div class="modal-footer-right">
               <button type="button" id="cancelModalBtn" class="btn-secondary">取消</button>
               <button type="submit" class="btn-primary">保存</button>
             </div>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- 分类管理弹窗 -->
+    <div id="categoryModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="categoryModalTitle">
+      <div class="modal-card">
+        <header class="modal-head">
+          <h2 id="categoryModalTitle" class="panel-title">管理分类</h2>
+          <button type="button" id="closeCategoryModalBtn" class="icon-btn" aria-label="关闭">✕</button>
+        </header>
+        <p class="panel-desc">新增或删除分类；仍有物品的分类需先移走或删除物品后才能删除。</p>
+        <form id="addCategoryForm" class="category-add-form">
+          <input type="text" id="newCategoryInput" class="text-input" placeholder="输入新分类名称，例如：厨房消耗" maxlength="30" required>
+          <button type="submit" class="btn-primary btn-compact">新增</button>
+        </form>
+        <ul id="categoryManageList" class="category-manage-list" aria-label="分类列表"></ul>
       </div>
     </div>
   </div>

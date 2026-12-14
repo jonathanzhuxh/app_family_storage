@@ -18,9 +18,11 @@ const statusToast = document.getElementById('statusToast');
 const syncPill = document.getElementById('syncPill');
 const tokenStatus = document.getElementById('tokenStatus');
 
+const DEFAULT_CATEGORIES = ['纸品', '清洁', '洗护', '母婴', '宠物', '饮品'];
+
 let items = [];
+let categories = [];
 let activeTab = 'inventory';
-let selectedLocation = '';
 let selectedCategory = '';
 let searchQuery = '';
 let patCryptoKey = null;
@@ -47,9 +49,53 @@ function showToast(msg, kind = 'info') {
   toastTimer = setTimeout(() => statusToast.classList.add('hidden'), kind === 'error' ? 6000 : 3200);
 }
 
+function normalizeCategoryName(val) {
+  return String(val ?? '')
+    .replace(/\|/g, '／')
+    .replace(/\r?\n/g, ' ')
+    .trim()
+    .slice(0, 30);
+}
+
+function normalizeItem(it, idx = 0) {
+  const qty = Number(it?.qty);
+  const minQty = Number(it?.minQty);
+  return {
+    id: String(it?.id || `item-${String(idx + 1).padStart(2, '0')}`),
+    name: String(it?.name || '未命名物品').trim(),
+    category: normalizeCategoryName(it?.category) || '日用',
+    qty: Number.isFinite(qty) ? Math.max(0, qty) : 0,
+    unit: String(it?.unit || '件').trim(),
+    minQty: Number.isFinite(minQty) ? Math.max(0, minQty) : 1,
+    note: String(it?.note || '').trim(),
+  };
+}
+
+function buildCategoryList(explicitCategories, itemList) {
+  const next = [];
+  if (Array.isArray(explicitCategories)) {
+    for (const raw of explicitCategories) {
+      const name = normalizeCategoryName(raw);
+      if (name && !next.includes(name)) next.push(name);
+    }
+  }
+  for (const it of itemList) {
+    const name = normalizeCategoryName(it.category);
+    if (name && !next.includes(name)) next.push(name);
+  }
+  if (!Array.isArray(explicitCategories) && next.length === 0) {
+    return [...DEFAULT_CATEGORIES];
+  }
+  return next;
+}
+
+function countItemsInCategory(cat) {
+  return items.filter((it) => it.category === cat).length;
+}
+
 function saveLocalItems() {
   try {
-    localStorage.setItem(LOCAL_ITEMS_KEY, JSON.stringify({ updatedAt: Date.now(), items }));
+    localStorage.setItem(LOCAL_ITEMS_KEY, JSON.stringify({ updatedAt: Date.now(), categories, items }));
   } catch {}
 }
 
@@ -128,23 +174,34 @@ function sanitizeCell(val) {
   return String(val ?? '').replace(/\|/g, '／').replace(/\r?\n/g, ' ').trim();
 }
 
-function serializeInventoryMarkdown(list) {
+function formatYamlScalar(val) {
+  const s = sanitizeCell(val);
+  if (/[:#[\]{},&*!?|>'"%@`]|^-/.test(s)) return JSON.stringify(s);
+  return s;
+}
+
+function serializeInventoryMarkdown(list, catList = categories) {
   const today = new Date().toISOString().slice(0, 10);
+  const mergedCats = buildCategoryList(catList, list);
+  const catLines = mergedCats.length
+    ? ['categories:', ...mergedCats.map((c) => `  - ${formatYamlScalar(c)}`)]
+    : ['categories: []'];
   const header = [
     '---',
     'title: 家庭日用品库存清单',
     `updated: ${today}`,
+    ...catLines,
     '---',
     '',
     '# 家庭日用品库存清单',
     '',
     '> 由 **Family Storage**（`app_family_storage`）与 `meta_obsidian` 双向联动维护。可直接在此表格中编辑，提交后自动加密同步至手机端 PWA。',
     '',
-    '| ID | 物品名称 | 房间位置 | 分类 | 当前库存 | 单位 | 低库存阈值 | 备注 |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| ID | 物品名称 | 分类 | 当前库存 | 单位 | 低库存阈值 | 备注 |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
   ];
   const rows = list.map((it) =>
-    `| ${sanitizeCell(it.id)} | ${sanitizeCell(it.name)} | ${sanitizeCell(it.location)} | ${sanitizeCell(it.category)} | ${Math.max(0, Number(it.qty) || 0)} | ${sanitizeCell(it.unit)} | ${Math.max(0, Number(it.minQty) || 0)} | ${sanitizeCell(it.note)} |`,
+    `| ${sanitizeCell(it.id)} | ${sanitizeCell(it.name)} | ${sanitizeCell(it.category)} | ${Math.max(0, Number(it.qty) || 0)} | ${sanitizeCell(it.unit)} | ${Math.max(0, Number(it.minQty) || 0)} | ${sanitizeCell(it.note)} |`,
   );
   return [...header, ...rows, ''].join('\n');
 }
@@ -180,7 +237,7 @@ async function writeBackToMetaObsidian({ silent = false } = {}) {
       throw new Error(`读取远端状态失败（HTTP ${getRes.status}）`);
     }
 
-    const md = serializeInventoryMarkdown(items);
+    const md = serializeInventoryMarkdown(items, categories);
     const putRes = await fetch(apiUrl, {
       method: 'PUT',
       headers: { ...headers, 'Content-Type': 'application/json' },
@@ -222,37 +279,116 @@ function getLowStockItems() {
   return items.filter((it) => Number(it.qty) <= Number(it.minQty));
 }
 
+function addCategory(rawName) {
+  const name = normalizeCategoryName(rawName);
+  if (!name) {
+    showToast('请输入分类名称', 'error');
+    return '';
+  }
+  if (categories.includes(name)) {
+    showToast(`分类「${name}」已存在`);
+    return name;
+  }
+  categories.push(name);
+  persistAndSync(`已新增分类「${name}」`);
+  return name;
+}
+
+function deleteCategory(cat) {
+  const count = countItemsInCategory(cat);
+  if (count > 0) {
+    showToast(`「${cat}」下仍有 ${count} 件物品，请先移走或删除物品后再删除该分类`, 'error');
+    return false;
+  }
+  if (!window.confirm(`确认删除分类「${cat}」？`)) return false;
+  categories = categories.filter((c) => c !== cat);
+  if (selectedCategory === cat) selectedCategory = '';
+  persistAndSync(`已删除分类「${cat}」`);
+  return true;
+}
+
+function deleteItem(id) {
+  const target = items.find((x) => x.id === id);
+  if (!target || !window.confirm(`确认删除「${target.name}」？`)) return;
+  items = items.filter((x) => x.id !== id);
+  persistAndSync(`已删除「${target.name}」`);
+}
+
 function renderFilters() {
-  const locRoot = document.getElementById('locationFilters');
-  const catSelect = document.getElementById('categoryFilter');
-  const locations = [...new Set(items.map((it) => it.location).filter(Boolean))];
-  const categories = [...new Set(items.map((it) => it.category).filter(Boolean))];
+  const catRoot = document.getElementById('categoryFilters');
+  if (selectedCategory && !categories.includes(selectedCategory)) {
+    selectedCategory = '';
+  }
+  if (!catRoot) return;
 
-  if (locRoot) {
-    const pills = [
-      `<button type="button" class="filter-pill${selectedLocation === '' ? ' active' : ''}" data-loc="">全部房间</button>`,
-      ...locations.map(
-        (loc) =>
-          `<button type="button" class="filter-pill${selectedLocation === loc ? ' active' : ''}" data-loc="${escapeHtml(loc)}">${escapeHtml(loc)}</button>`,
-      ),
-    ];
-    locRoot.innerHTML = pills.join('');
-    locRoot.querySelectorAll('[data-loc]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        selectedLocation = btn.dataset.loc;
-        renderAll();
-      });
+  const pills = [
+    `<button type="button" class="filter-pill${selectedCategory === '' ? ' active' : ''}" data-cat="">全部分类</button>`,
+    ...categories.map(
+      (cat) =>
+        `<button type="button" class="filter-pill${selectedCategory === cat ? ' active' : ''}" data-cat="${escapeHtml(cat)}">${escapeHtml(cat)}</button>`,
+    ),
+  ];
+  catRoot.innerHTML = pills.join('');
+  catRoot.querySelectorAll('[data-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedCategory = btn.dataset.cat;
+      renderAll();
     });
+  });
+}
+
+function renderCategorySelect(preferred = '') {
+  const selectEl = document.getElementById('fieldCategory');
+  if (!selectEl) return;
+  const optionList = [...categories];
+  if (preferred && !optionList.includes(preferred)) optionList.push(preferred);
+
+  if (!optionList.length) {
+    selectEl.innerHTML = '<option value="">请先新增分类</option>';
+    selectEl.value = '';
+    return;
   }
 
-  if (catSelect) {
-    const prev = selectedCategory;
-    catSelect.innerHTML =
-      '<option value="">全部分类</option>' +
-      categories.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
-    catSelect.value = categories.includes(prev) ? prev : '';
-    selectedCategory = catSelect.value;
+  selectEl.innerHTML = optionList
+    .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
+    .join('');
+
+  if (preferred && optionList.includes(preferred)) {
+    selectEl.value = preferred;
+  } else if (selectedCategory && optionList.includes(selectedCategory)) {
+    selectEl.value = selectedCategory;
+  } else {
+    selectEl.value = optionList[0];
   }
+}
+
+function renderCategoryManageList() {
+  const listEl = document.getElementById('categoryManageList');
+  if (!listEl) return;
+
+  if (!categories.length) {
+    listEl.innerHTML = '<li class="empty-state">暂无分类，请在上方输入名称新增。</li>';
+    return;
+  }
+
+  listEl.innerHTML = categories
+    .map((cat) => {
+      const count = countItemsInCategory(cat);
+      return `
+        <li class="category-manage-row">
+          <div class="category-manage-meta">
+            <span class="category-manage-name">${escapeHtml(cat)}</span>
+            <span class="category-count">${count} 件物品</span>
+          </div>
+          <button type="button" class="btn-danger btn-compact${count > 0 ? ' is-blocked' : ''}" data-del-cat="${escapeHtml(cat)}" aria-label="删除分类 ${escapeHtml(cat)}">删除</button>
+        </li>
+      `;
+    })
+    .join('');
+
+  listEl.querySelectorAll('[data-del-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => deleteCategory(btn.dataset.delCat));
+  });
 }
 
 function renderInventory() {
@@ -260,15 +396,14 @@ function renderInventory() {
   const statsEl = document.getElementById('inventoryStats');
   const lowCount = getLowStockItems().length;
   if (statsEl) {
-    statsEl.textContent = `共 ${items.length} 种日用品 · ${lowCount} 项低库存待补货`;
+    statsEl.textContent = `共 ${items.length} 种日用品 · ${categories.length} 个分类 · ${lowCount} 项低库存待补货`;
   }
 
   const q = searchQuery.trim().toLowerCase();
   const filtered = items.filter((it) => {
-    if (selectedLocation && it.location !== selectedLocation) return false;
     if (selectedCategory && it.category !== selectedCategory) return false;
     if (q) {
-      const hay = `${it.name} ${it.location} ${it.category} ${it.note}`.toLowerCase();
+      const hay = `${it.name} ${it.category} ${it.note}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -289,12 +424,14 @@ function renderInventory() {
             <div>
               <h2 class="item-name">${escapeHtml(it.name)}</h2>
               <div class="item-badges">
-                <span class="badge badge-loc">${escapeHtml(it.location)}</span>
-                <span class="badge">${escapeHtml(it.category)}</span>
+                <span class="badge badge-cat">${escapeHtml(it.category)}</span>
                 ${isLow ? '<span class="badge badge-low">低库存</span>' : ''}
               </div>
             </div>
-            <button type="button" class="edit-link-btn" data-edit="${escapeHtml(it.id)}">编辑</button>
+            <div class="item-actions">
+              <button type="button" class="edit-link-btn" data-edit="${escapeHtml(it.id)}">编辑</button>
+              <button type="button" class="delete-link-btn" data-delete="${escapeHtml(it.id)}" aria-label="删除 ${escapeHtml(it.name)}">删除</button>
+            </div>
           </div>
           ${it.note ? `<p class="item-note">${escapeHtml(it.note)}</p>` : ''}
           <div class="item-controls">
@@ -326,6 +463,10 @@ function renderInventory() {
   listEl.querySelectorAll('[data-edit]').forEach((btn) => {
     btn.addEventListener('click', () => openItemModal(btn.dataset.edit));
   });
+
+  listEl.querySelectorAll('[data-delete]').forEach((btn) => {
+    btn.addEventListener('click', () => deleteItem(btn.dataset.delete));
+  });
 }
 
 function renderRestock() {
@@ -352,7 +493,7 @@ function renderRestock() {
           <div class="restock-info">
             <h3>${escapeHtml(it.name)}</h3>
             <div class="restock-meta">
-              ${escapeHtml(it.location)} · ${escapeHtml(it.category)} · 当前 <strong>${escapeHtml(it.qty)} ${escapeHtml(it.unit)}</strong>（阈值 ${escapeHtml(it.minQty)}）${it.note ? ` · ${escapeHtml(it.note)}` : ''}
+              ${escapeHtml(it.category)} · 当前 <strong>${escapeHtml(it.qty)} ${escapeHtml(it.unit)}</strong>（阈值 ${escapeHtml(it.minQty)}）${it.note ? ` · ${escapeHtml(it.note)}` : ''}
             </div>
           </div>
           <button type="button" class="btn-primary" data-restock="${escapeHtml(it.id)}" data-add="${suggestedAdd}">
@@ -378,6 +519,7 @@ function renderAll() {
   renderFilters();
   renderInventory();
   renderRestock();
+  renderCategoryManageList();
   updateSyncBadge();
 }
 
@@ -396,26 +538,53 @@ function switchTab(tabName) {
 
 const modal = document.getElementById('itemModal');
 const itemForm = document.getElementById('itemForm');
-const deleteItemBtn = document.getElementById('deleteItemBtn');
+const quickCategoryBox = document.getElementById('quickCategoryBox');
+const quickCategoryInput = document.getElementById('quickCategoryInput');
+const categoryModal = document.getElementById('categoryModal');
+const addCategoryForm = document.getElementById('addCategoryForm');
+const newCategoryInput = document.getElementById('newCategoryInput');
+
+function hideQuickCategoryBox() {
+  if (quickCategoryBox) quickCategoryBox.classList.add('hidden');
+  if (quickCategoryInput) quickCategoryInput.value = '';
+}
 
 function openItemModal(editId = '') {
   const existing = editId ? items.find((x) => x.id === editId) : null;
   document.getElementById('modalTitle').textContent = existing ? '编辑物品' : '新增物品';
   document.getElementById('editItemId').value = existing ? existing.id : '';
   document.getElementById('fieldName').value = existing ? existing.name : '';
-  document.getElementById('fieldLocation').value = existing ? existing.location : selectedLocation || '储藏室';
-  document.getElementById('fieldCategory').value = existing ? existing.category : selectedCategory || '日用';
+  renderCategorySelect(existing ? existing.category : selectedCategory);
+  hideQuickCategoryBox();
   document.getElementById('fieldQty').value = existing ? existing.qty : 1;
   document.getElementById('fieldUnit').value = existing ? existing.unit : '件';
   document.getElementById('fieldMinQty').value = existing ? existing.minQty : 1;
   document.getElementById('fieldNote').value = existing ? existing.note : '';
-  deleteItemBtn.classList.toggle('hidden', !existing);
   modal.classList.remove('hidden');
   document.getElementById('fieldName').focus();
 }
 
 function closeItemModal() {
+  hideQuickCategoryBox();
   modal.classList.add('hidden');
+}
+
+function openCategoryModal() {
+  renderCategoryManageList();
+  categoryModal.classList.remove('hidden');
+  newCategoryInput?.focus();
+}
+
+function closeCategoryModal() {
+  categoryModal.classList.add('hidden');
+  if (newCategoryInput) newCategoryInput.value = '';
+}
+
+function handleQuickAddCategory() {
+  const added = addCategory(quickCategoryInput?.value);
+  if (!added) return;
+  renderCategorySelect(added);
+  hideQuickCategoryBox();
 }
 
 function bindEvents() {
@@ -429,9 +598,35 @@ function bindEvents() {
     renderInventory();
   });
 
-  document.getElementById('categoryFilter')?.addEventListener('change', (e) => {
-    selectedCategory = e.target.value;
-    renderInventory();
+  document.getElementById('manageCategoriesBtn')?.addEventListener('click', openCategoryModal);
+  document.getElementById('closeCategoryModalBtn')?.addEventListener('click', closeCategoryModal);
+  categoryModal?.addEventListener('click', (e) => {
+    if (e.target === categoryModal) closeCategoryModal();
+  });
+
+  addCategoryForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const added = addCategory(newCategoryInput?.value);
+    if (added && newCategoryInput) {
+      newCategoryInput.value = '';
+      newCategoryInput.focus();
+    }
+  });
+
+  document.getElementById('quickAddCategoryBtn')?.addEventListener('click', () => {
+    if (!quickCategoryBox) return;
+    quickCategoryBox.classList.toggle('hidden');
+    if (!quickCategoryBox.classList.contains('hidden')) {
+      quickCategoryInput?.focus();
+    }
+  });
+  document.getElementById('confirmQuickCategoryBtn')?.addEventListener('click', handleQuickAddCategory);
+  document.getElementById('cancelQuickCategoryBtn')?.addEventListener('click', hideQuickCategoryBox);
+  quickCategoryInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleQuickAddCategory();
+    }
   });
 
   document.getElementById('addItemBtn')?.addEventListener('click', () => openItemModal(''));
@@ -441,20 +636,34 @@ function bindEvents() {
     if (e.target === modal) closeItemModal();
   });
 
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (categoryModal && !categoryModal.classList.contains('hidden')) closeCategoryModal();
+    else if (modal && !modal.classList.contains('hidden')) closeItemModal();
+  });
+
   itemForm?.addEventListener('submit', (e) => {
     e.preventDefault();
     const editId = document.getElementById('editItemId').value.trim();
+    const category = normalizeCategoryName(document.getElementById('fieldCategory').value);
+    if (!category) {
+      showToast('请先选择一个分类，或点击「+ 新分类」创建', 'error');
+      return;
+    }
     const record = {
       id: editId || `item-${Date.now().toString(36)}`,
       name: document.getElementById('fieldName').value.trim(),
-      location: document.getElementById('fieldLocation').value.trim() || '储藏室',
-      category: document.getElementById('fieldCategory').value.trim() || '日用',
+      category,
       qty: Math.max(0, Number(document.getElementById('fieldQty').value) || 0),
       unit: document.getElementById('fieldUnit').value.trim() || '件',
       minQty: Math.max(0, Number(document.getElementById('fieldMinQty').value) || 0),
       note: document.getElementById('fieldNote').value.trim(),
     };
     if (!record.name) return;
+
+    if (!categories.includes(record.category)) {
+      categories.push(record.category);
+    }
 
     if (editId) {
       const idx = items.findIndex((x) => x.id === editId);
@@ -466,16 +675,6 @@ function bindEvents() {
     persistAndSync(editId ? `已保存「${record.name}」` : `已新增「${record.name}」`);
   });
 
-  deleteItemBtn?.addEventListener('click', () => {
-    const editId = document.getElementById('editItemId').value.trim();
-    if (!editId) return;
-    const target = items.find((x) => x.id === editId);
-    if (!target || !window.confirm(`确认删除「${target.name}」？`)) return;
-    items = items.filter((x) => x.id !== editId);
-    closeItemModal();
-    persistAndSync(`已删除「${target.name}」`);
-  });
-
   document.getElementById('copyRestockBtn')?.addEventListener('click', async () => {
     const low = getLowStockItems();
     if (!low.length) {
@@ -484,7 +683,7 @@ function bindEvents() {
     }
     const text =
       '【家庭待补货清单】\n' +
-      low.map((it) => `- [ ] ${it.name}（${it.location}，剩 ${it.qty}${it.unit}${it.note ? `，${it.note}` : ''}）`).join('\n');
+      low.map((it) => `- [ ] ${it.name}（${it.category}，剩 ${it.qty}${it.unit}${it.note ? `，${it.note}` : ''}）`).join('\n');
     try {
       await navigator.clipboard.writeText(text);
       showToast('已复制待补货清单到剪贴板', 'ok');
@@ -586,7 +785,7 @@ function bindEvents() {
   });
 
   document.getElementById('exportMdBtn')?.addEventListener('click', () => {
-    const md = serializeInventoryMarkdown(items);
+    const md = serializeInventoryMarkdown(items, categories);
     const url = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
     const a = Object.assign(document.createElement('a'), { href: url, download: 'inventory.md' });
     document.body.append(a);
@@ -617,6 +816,7 @@ async function startStandalone() {
     clearTimeout(timer);
     concealed = true;
     items = [];
+    categories = [];
     cachedPat = '';
     patCryptoKey = null;
     storageApp.classList.add('hidden');
@@ -662,15 +862,21 @@ async function startStandalone() {
       const remoteData = JSON.parse(opened.text);
       const remoteTs = Date.parse(remoteData.updatedAt || '') || 0;
       const localTs = Number(localCache?.updatedAt || 0);
-      items = localCache && localTs > remoteTs ? localCache.items : Array.isArray(remoteData.items) ? remoteData.items : [];
+      const useLocal = Boolean(localCache && localTs > remoteTs);
+      const sourceItems = useLocal ? localCache.items : Array.isArray(remoteData.items) ? remoteData.items : [];
+      const sourceCats = useLocal ? localCache.categories : remoteData.categories;
+      items = sourceItems.map(normalizeItem);
+      categories = buildCategoryList(sourceCats, items);
     } else if (localCache) {
-      items = localCache.items;
+      items = localCache.items.map(normalizeItem);
+      categories = buildCategoryList(localCache.categories, items);
       showToast('正在使用本机缓存（完成 storage-key.json 上传与同步后即可跨设备读取）');
     } else if (opened.status === 'missing-key') {
       showError('尚未配置加密密钥。请在私人领域「Profile」中生成并上传 storage-key.json 到 app_family_storage 仓库。');
       return;
     } else {
       items = [];
+      categories = [...DEFAULT_CATEGORIES];
       showToast('加密库存尚未发布，可先在此添加物品或前往 meta_obsidian 运行同步工作流。');
     }
 
