@@ -14,9 +14,9 @@
   --muted:          #64748b;
   --body:           #334155;
   --heading:        #0f172a;
-  --accent:         #0f766e;
-  --accent-hover:   #115e59;
-  --accent-soft:    #f0fdfa;
+  --accent:         #b45309;
+  --accent-hover:   #92400e;
+  --accent-soft:    #fffbeb;
   --error:          #b91c1c;
   --error-soft:     #fef2f2;
   --ok:             #047857;
@@ -50,7 +50,7 @@ body {
 }
 
 .hidden { display: none !important; }
-.private-project { --project-shell-z: 40; }
+.family-project { --project-shell-z: 40; }
 
 code {
   font-family: var(--font-mono);

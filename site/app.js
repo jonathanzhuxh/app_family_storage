@@ -1,21 +1,21 @@
-import { loadArchive } from '/private/envelope.js?v=6';
-import { clearSession, readSession } from '/private/session.js?v=1';
-import { accessPath } from '/private/routes.js?v=14';
-import { verifyContentKey } from '/private/vault.js?v=4';
-import { readLocalVault, readPublishedVault } from '/private/vault-store.js?v=1';
-import { deriveWriteTokenKey, loadSharedWriteToken, maskWriteToken } from '/private/write-token.js?v=1';
+import { clearSession, readSession } from '/family/session.js?v=1';
+import { accessPath } from '/family/routes.js?v=1';
+import { deriveFamilyTokenKey, loadFamilyWriteToken, maskWriteToken } from '/family/write-token.js?v=1';
+import {
+  FamilyGitHubStore,
+  hydrateStorageDb,
+  loadSqlJs,
+  parseJsonl,
+  queryRows,
+} from '/family/family-db.js?v=1';
 
 const archiveBase = new URL('../', import.meta.url);
-const LOCAL_ITEMS_KEY = 'family-storage:items-v1';
-const META_OWNER = 'jonathanzhuxh';
-const META_REPO = 'meta_obsidian';
-const META_PATH = 'app/family_storage/inventory.md';
-
 const authGate = document.getElementById('authGate');
 const storageApp = document.getElementById('storageApp');
 const statusToast = document.getElementById('statusToast');
 const syncPill = document.getElementById('syncPill');
 const tokenStatus = document.getElementById('tokenStatus');
+const memberBadge = document.getElementById('memberBadge');
 
 const DEFAULT_CATEGORIES = ['纸品', '清洁', '洗护', '母婴', '宠物', '饮品'];
 
@@ -25,6 +25,13 @@ let activeTab = 'inventory';
 let selectedCategory = '';
 let searchQuery = '';
 let cachedPat = '';
+let currentMember = 'Z';
+let familyStore = null;
+let sqlJs = null;
+let sqliteDb = null;
+let storageConfig = { version: 1, categories: [] };
+let storageEvents = [];
+let pendingEvents = [];
 let standaloneLock = null;
 let toastTimer = null;
 let syncInFlight = false;
@@ -66,13 +73,55 @@ function normalizeItem(it, idx = 0) {
     id: String(it?.id || `item-${String(idx + 1).padStart(2, '0')}`),
     name: String(it?.name || '未命名物品').trim(),
     category: normalizeCategoryName(it?.category) || '日用',
-    qty: parseNonNegInt(it?.qty, 0),
-    qtyDetail: String(it?.qtyDetail || '').trim().slice(0, 80),
-    openedQty: parseNonNegInt(it?.openedQty, 0),
-    openedDetail: String(it?.openedDetail || '').trim().slice(0, 80),
+    qty: parseNonNegInt(it?.qty ?? it?.stock, 0),
+    qtyDetail: String(it?.qtyDetail ?? it?.stock_note ?? '').trim().slice(0, 80),
+    openedQty: parseNonNegInt(it?.openedQty ?? it?.opened, 0),
+    openedDetail: String(it?.openedDetail ?? it?.opened_note ?? '').trim().slice(0, 80),
     unit: String(it?.unit || '件').trim(),
-    minQty: parseNonNegInt(it?.minQty, 1),
+    minQty: parseNonNegInt(it?.minQty ?? it?.low_threshold, 1),
     note: String(it?.note || '').trim(),
+  };
+}
+
+function itemToEvent(it, op = 'upsert') {
+  const nowIso = new Date().toISOString();
+  if (op === 'delete') {
+    return {
+      entity: 'item',
+      id: it.id,
+      op: 'delete',
+      updated_at: nowIso,
+      updated_by: currentMember,
+    };
+  }
+  return {
+    entity: 'item',
+    id: it.id,
+    op: 'upsert',
+    updated_at: nowIso,
+    updated_by: currentMember,
+    data: {
+      name: it.name,
+      category: it.category,
+      stock: Number(it.qty || 0),
+      stock_note: it.qtyDetail || '',
+      opened: Number(it.openedQty || 0),
+      opened_note: it.openedDetail || '',
+      unit: it.unit || '件',
+      low_threshold: Number(it.minQty ?? 1),
+      note: it.note || '',
+    },
+  };
+}
+
+function categoriesToEvent(catList) {
+  return {
+    entity: 'categories',
+    id: 'categories',
+    op: 'upsert',
+    updated_at: new Date().toISOString(),
+    updated_by: currentMember,
+    data: { categories: [...catList] },
   };
 }
 
@@ -98,46 +147,28 @@ function countItemsInCategory(cat) {
   return items.filter((it) => it.category === cat).length;
 }
 
-function saveLocalItems() {
-  try {
-    localStorage.setItem(LOCAL_ITEMS_KEY, JSON.stringify({ updatedAt: Date.now(), categories, items }));
-  } catch {}
-}
-
-function readLocalItems() {
-  try {
-    const raw = localStorage.getItem(LOCAL_ITEMS_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed?.items) ? parsed : null;
-  } catch {
-    return null;
+function rehydrateFromEvents() {
+  if (!sqlJs) return;
+  if (sqliteDb) {
+    try { sqliteDb.close(); } catch {}
   }
+  sqliteDb = hydrateStorageDb(sqlJs, storageConfig, storageEvents);
+  const catRows = queryRows(sqliteDb, 'SELECT name FROM storage_categories ORDER BY sort_order ASC, name ASC');
+  const itemRows = queryRows(sqliteDb, 'SELECT * FROM storage_items ORDER BY category ASC, name ASC');
+  items = itemRows.map((row, idx) => normalizeItem(row, idx));
+  categories = buildCategoryList(catRows.map((r) => r.name), items);
 }
 
-async function loadSavedPat(sharedTokenKey) {
-  try {
-    localStorage.removeItem('family-storage:pat-box-v1');
-  } catch {}
-  if (!sharedTokenKey) return '';
-  try {
-    const unified = await loadSharedWriteToken(sharedTokenKey);
-    return unified.token || '';
-  } catch {
-    return '';
-  }
-}
-
-function updateSyncBadge() {
+function updateSyncBadge(statusText = '') {
   const hasPat = Boolean(cachedPat);
   if (syncPill) {
-    syncPill.textContent = hasPat ? '已连 meta_obsidian' : '仅本地缓存';
+    syncPill.textContent = statusText || (hasPat ? '已连 meta_family' : '未配置令牌');
     syncPill.classList.toggle('connected', hasPat);
   }
   if (tokenStatus) {
     tokenStatus.textContent = hasPat
-      ? `✓ 已启用回写令牌（${maskWriteToken(cachedPat)}），库存变动将自动同步到 meta_obsidian`
-      : '未配置统一回写令牌（请前往 Profile 保存一次，全站私人应用自动共享）';
+      ? `✓ 已启用家庭回写令牌（${maskWriteToken(cachedPat)}），库存变动将自动同步到 meta_family（成员 ${currentMember} 分片）`
+      : '未配置 meta_family 回写令牌（请前往家庭空间「账号与同步设置」配置一次，全家庭应用自动共享）';
     tokenStatus.classList.toggle('ok', hasPat);
   }
 }
@@ -167,7 +198,7 @@ function serializeInventoryMarkdown(list, catList = categories) {
     '',
     '# 家庭日用品库存清单',
     '',
-    '> 由 **Family Storage**（`app_family_storage`）与 `meta_obsidian` 双向联动维护。可直接在此表格中编辑，提交后自动加密同步至手机端 PWA。',
+    '> 导出自 **Family Storage**（`meta_family` SQLite 账本）。',
     '',
     '| ID | 物品名称 | 分类 | 库存 | 库存补充 | 拆封 | 拆封补充 | 单位 | 低库存阈值 | 备注 |',
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
@@ -178,70 +209,89 @@ function serializeInventoryMarkdown(list, catList = categories) {
   return [...header, ...rows, ''].join('\n');
 }
 
-function toBase64Utf8(str) {
-  const bytes = new TextEncoder().encode(str);
-  let bin = '';
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin);
-}
-
-async function writeBackToMetaObsidian({ silent = false } = {}) {
-  if (!cachedPat) return;
+async function flushEventsToMetaFamily({ silent = false } = {}) {
+  if (!familyStore || !pendingEvents.length) return;
   if (syncInFlight) {
     syncQueued = true;
     return;
   }
   syncInFlight = true;
-  if (!silent) showToast('正在写回 meta_obsidian…');
+  const batch = pendingEvents.splice(0, pendingEvents.length);
+  updateSyncBadge('同步中…');
+  if (!silent) showToast('正在同步到 meta_family…');
   try {
-    const apiUrl = `https://api.github.com/repos/${META_OWNER}/${META_REPO}/contents/${META_PATH}`;
-    const headers = {
-      Authorization: `Bearer ${cachedPat}`,
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-    };
-    let sha;
-    const getRes = await fetch(apiUrl, { headers, cache: 'no-store', credentials: 'omit' });
-    if (getRes.ok) {
-      const meta = await getRes.json();
-      sha = meta.sha;
-    } else if (getRes.status !== 404) {
-      throw new Error(`读取远端状态失败（HTTP ${getRes.status}）`);
-    }
-
-    const md = serializeInventoryMarkdown(items, categories);
-    const putRes = await fetch(apiUrl, {
-      method: 'PUT',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      credentials: 'omit',
-      body: JSON.stringify({
-        message: `chore(family-storage): update inventory (${new Date().toISOString().slice(0, 16)}Z)`,
-        content: toBase64Utf8(md),
-        branch: 'main',
-        ...(sha ? { sha } : {}),
-      }),
-    });
-    if (!putRes.ok) {
-      const errText = putRes.status === 403 ? '令牌缺少 meta_obsidian Contents 写权限（403）' : `写回失败（HTTP ${putRes.status}）`;
-      throw new Error(errText);
-    }
-    showToast('已同步写回 meta_obsidian（将自动触发加密重建）', 'ok');
+    const shardPath = `storage/events/items.${currentMember}.jsonl`;
+    await familyStore.upsertShardEvents(
+      shardPath,
+      batch,
+      `chore(storage): ${currentMember} sync ${batch.length} inventory event(s)`,
+      (r) => `${r.entity}:${r.id}`,
+    );
+    updateSyncBadge('已连 meta_family');
+    showToast('已同步到 meta_family', 'ok');
   } catch (err) {
-    showToast(err?.message || '写回 meta_obsidian 失败，已保留本地修改', 'error');
+    pendingEvents.unshift(...batch);
+    updateSyncBadge('同步失败');
+    showToast(err?.message || '同步到 meta_family 失败，请点击同步重试', 'error');
   } finally {
     syncInFlight = false;
-    if (syncQueued) {
+    if (syncQueued || pendingEvents.length) {
       syncQueued = false;
-      writeBackToMetaObsidian({ silent: true });
+      flushEventsToMetaFamily({ silent: true });
     }
   }
 }
 
-function persistAndSync(toastMsg) {
-  saveLocalItems();
+async function loadFromCacheFirst() {
+  if (!familyStore) return false;
+  const cached = await familyStore.readCachedPrefix('storage/');
+  if (!cached.length) return false;
+  try {
+    const cfgFile = cached.find((f) => f.path === 'storage/config.json');
+    if (cfgFile) storageConfig = JSON.parse(cfgFile.text);
+    const evs = [];
+    for (const f of cached) {
+      if (f.path.startsWith('storage/events/') && f.path.endsWith('.jsonl')) {
+        evs.push(...parseJsonl(f.text, f.path));
+      }
+    }
+    storageEvents = evs;
+    rehydrateFromEvents();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function syncFromRemote({ silent = false } = {}) {
+  if (!familyStore) return;
+  updateSyncBadge('拉取中…');
+  try {
+    const [cfgFile, events] = await Promise.all([
+      familyStore.readFile('storage/config.json'),
+      familyStore.loadDomainShards('storage/events'),
+    ]);
+    if (cfgFile) storageConfig = JSON.parse(cfgFile.text);
+    storageEvents = events;
+    rehydrateFromEvents();
+    renderAll();
+    updateSyncBadge('已连 meta_family');
+    if (!silent) showToast('已从 meta_family 拉取最新库存', 'ok');
+  } catch (err) {
+    updateSyncBadge('拉取失败');
+    if (!silent) showToast(err?.message || '拉取最新库存失败', 'error');
+  }
+}
+
+function enqueueAndSync(newEvents, toastMsg) {
+  if (Array.isArray(newEvents) && newEvents.length) {
+    storageEvents.push(...newEvents);
+    pendingEvents.push(...newEvents);
+    rehydrateFromEvents();
+  }
   renderAll();
-  if (cachedPat) {
-    writeBackToMetaObsidian();
+  if (familyStore) {
+    flushEventsToMetaFamily();
   } else if (toastMsg) {
     showToast(toastMsg, 'ok');
   }
@@ -278,8 +328,8 @@ function addCategory(rawName) {
     showToast(`分类「${name}」已存在`);
     return name;
   }
-  categories.push(name);
-  persistAndSync(`已新增分类「${name}」`);
+  const nextCats = [...categories, name];
+  enqueueAndSync([categoriesToEvent(nextCats)], `已新增分类「${name}」`);
   return name;
 }
 
@@ -290,17 +340,16 @@ function deleteCategory(cat) {
     return false;
   }
   if (!window.confirm(`确认删除分类「${cat}」？`)) return false;
-  categories = categories.filter((c) => c !== cat);
+  const nextCats = categories.filter((c) => c !== cat);
   if (selectedCategory === cat) selectedCategory = '';
-  persistAndSync(`已删除分类「${cat}」`);
+  enqueueAndSync([categoriesToEvent(nextCats)], `已删除分类「${cat}」`);
   return true;
 }
 
 function deleteItem(id) {
   const target = items.find((x) => x.id === id);
   if (!target || !window.confirm(`确认删除「${target.name}」？`)) return;
-  items = items.filter((x) => x.id !== id);
-  persistAndSync(`已删除「${target.name}」`);
+  enqueueAndSync([itemToEvent(target, 'delete')], `已删除「${target.name}」`);
 }
 
 function renderFilters() {
@@ -458,7 +507,7 @@ function renderItemGrid(listEl, list, emptyMsg) {
       if (next === current) return;
       item[field] = next;
       const label = field === 'openedQty' ? '拆封' : '库存';
-      persistAndSync(`已更新「${item.name}」${label}为 ${next} ${item.unit}`);
+      enqueueAndSync([itemToEvent(item, 'upsert')], `已更新「${item.name}」${label}为 ${next} ${item.unit}`);
     });
   });
 
@@ -477,13 +526,16 @@ function renderItemGrid(listEl, list, emptyMsg) {
       if (next === (item[field] || '')) return;
       item[field] = next;
       input.value = next;
-      saveLocalItems();
+      const label = field === 'openedDetail' ? '拆封补充' : '库存补充';
+      const ev = itemToEvent(item, 'upsert');
+      storageEvents.push(ev);
+      pendingEvents.push(ev);
+      rehydrateFromEvents();
       renderRestock();
       if (listEl.id === 'inventoryList') renderNoRestock();
       else renderInventory();
-      const label = field === 'openedDetail' ? '拆封补充' : '库存补充';
-      if (cachedPat) {
-        writeBackToMetaObsidian();
+      if (familyStore) {
+        flushEventsToMetaFamily();
       } else {
         showToast(`已保存「${item.name}」${label}`, 'ok');
       }
@@ -738,18 +790,13 @@ function bindEvents() {
     };
     if (!record.name) return;
 
+    const newEvents = [];
     if (!categories.includes(record.category)) {
-      categories.push(record.category);
+      newEvents.push(categoriesToEvent([...categories, record.category]));
     }
-
-    if (editId) {
-      const idx = items.findIndex((x) => x.id === editId);
-      if (idx >= 0) items[idx] = record;
-    } else {
-      items.push(record);
-    }
+    newEvents.push(itemToEvent(record, 'upsert'));
     closeItemModal();
-    persistAndSync(editId ? `已保存「${record.name}」` : `已新增「${record.name}」`);
+    enqueueAndSync(newEvents, editId ? `已保存「${record.name}」` : `已新增「${record.name}」`);
   });
 
   document.getElementById('copyRestockBtn')?.addEventListener('click', async () => {
@@ -779,11 +826,28 @@ function bindEvents() {
   });
 
   document.getElementById('syncNowBtn')?.addEventListener('click', () => {
-    if (!cachedPat) {
-      showToast('请先前往 Profile 保存统一回写令牌', 'error');
+    if (!familyStore) {
+      showToast('请先前往家庭设置配置 meta_family 回写令牌', 'error');
       return;
     }
-    writeBackToMetaObsidian();
+    if (pendingEvents.length) flushEventsToMetaFamily();
+    else syncFromRemote({ silent: false });
+  });
+
+  document.getElementById('exportSqliteBtn')?.addEventListener('click', () => {
+    if (!sqliteDb) {
+      showToast('SQLite 尚未初始化', 'error');
+      return;
+    }
+    const bytes = sqliteDb.export();
+    const stamp = new Date().toISOString().slice(0, 10);
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/x-sqlite3' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: `family-storage-${stamp}.sqlite` });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('已导出 SQLite 数据库', 'ok');
   });
 
   document.getElementById('exportMdBtn')?.addEventListener('click', () => {
@@ -819,7 +883,13 @@ async function startStandalone() {
     concealed = true;
     items = [];
     categories = [];
+    storageEvents = [];
     cachedPat = '';
+    familyStore = null;
+    if (sqliteDb) {
+      try { sqliteDb.close(); } catch {}
+      sqliteDb = null;
+    }
     storageApp.classList.add('hidden');
     authGate.classList.remove('hidden');
     loading.classList.remove('hidden');
@@ -832,13 +902,6 @@ async function startStandalone() {
   });
 
   try {
-    const verify = async (key) => {
-      const local = readLocalVault();
-      if (local && (await verifyContentKey(local.vault, key))) return true;
-      const published = await readPublishedVault();
-      return Boolean(published && (await verifyContentKey(published, key)));
-    };
-
     standaloneLock = () => {
       clearSession();
       conceal();
@@ -847,48 +910,40 @@ async function startStandalone() {
 
     session = await readSession();
     if (concealed) return;
-    if (!session || !(await verify(session.rawKey)) || session.expires <= Date.now()) {
+    if (!session || session.expires <= Date.now()) {
       if (!concealed) standaloneLock();
       return;
     }
 
-    const sharedTokenKey = await deriveWriteTokenKey(session.rawKey);
-    cachedPat = await loadSavedPat(sharedTokenKey);
+    currentMember = session.member;
+    if (memberBadge) memberBadge.textContent = currentMember;
 
-    const opened = await loadArchive(session.rawKey, 'family-storage', archiveBase);
-    if (concealed) return;
-
-    const localCache = readLocalItems();
-    if (opened.status === 'ready') {
-      const remoteData = JSON.parse(opened.text);
-      const remoteTs = Date.parse(remoteData.updatedAt || '') || 0;
-      const localTs = Number(localCache?.updatedAt || 0);
-      const useLocal = Boolean(localCache && localTs > remoteTs);
-      const sourceItems = useLocal ? localCache.items : Array.isArray(remoteData.items) ? remoteData.items : [];
-      const sourceCats = useLocal ? localCache.categories : remoteData.categories;
-      items = sourceItems.map(normalizeItem);
-      categories = buildCategoryList(sourceCats, items);
-    } else if (localCache) {
-      items = localCache.items.map(normalizeItem);
-      categories = buildCategoryList(localCache.categories, items);
-      showToast('正在使用本机缓存（完成 storage-key.json 上传与同步后即可跨设备读取）');
-    } else if (opened.status === 'missing-key') {
-      showError('尚未配置加密密钥。请在私人领域「Profile」中生成并上传 storage-key.json 到 app_family_storage 仓库。');
+    const familyTokenKey = await deriveFamilyTokenKey(session.rawKey);
+    const loadedToken = await loadFamilyWriteToken(familyTokenKey);
+    cachedPat = loadedToken.token || '';
+    if (!cachedPat) {
+      showError('尚未配置 meta_family 专属回写令牌。请先前往家庭空间「账号与同步设置」完成一次性配置。');
       return;
-    } else {
-      items = [];
-      categories = [...DEFAULT_CATEGORIES];
-      showToast('加密库存尚未发布，可先在此添加物品或前往 meta_obsidian 运行同步工作流。');
     }
 
+    familyStore = new FamilyGitHubStore(cachedPat, currentMember);
+    sqlJs = await loadSqlJs();
+    if (concealed) return;
+
+    const hasCache = await loadFromCacheFirst();
     authGate.classList.add('hidden');
     storageApp.classList.remove('hidden');
     bindEvents();
-    renderAll();
     switchTab('inventory');
+    if (hasCache) {
+      renderAll();
+      syncFromRemote({ silent: true });
+    } else {
+      await syncFromRemote({ silent: true });
+    }
     timer = setTimeout(standaloneLock, Math.max(0, session.expires - Date.now()));
-  } catch {
-    if (!concealed) showError('无法解密库存档案。请确认当前私人领域账号与 storage-key.json 匹配。');
+  } catch (err) {
+    if (!concealed) showError(err?.message || '无法加载家庭库存数据库，请检查家庭登录状态与回写令牌。');
   } finally {
     session?.rawKey.fill(0);
   }

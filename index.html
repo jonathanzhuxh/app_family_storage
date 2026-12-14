@@ -5,35 +5,35 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' https://api.github.com; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
-  <meta name="theme-color" content="#0f766e">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' https://api.github.com; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="theme-color" content="#b45309">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Family Storage">
-  <title>Family Storage · Jonathan ZHU</title>
-  <link rel="manifest" href="manifest.webmanifest?v=1">
-  <link rel="icon" href="assets/favicon.ico?v=1" sizes="48x48">
-  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=1">
-  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png?v=1">
-  <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png?v=1">
-  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=1">
-  <link rel="shortcut icon" href="assets/favicon.ico?v=1">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png?v=1">
+  <title>Family Storage · 家庭库存</title>
+  <link rel="manifest" href="manifest.webmanifest?v=2">
+  <link rel="icon" href="assets/favicon.ico?v=2" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=2">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png?v=2">
+  <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png?v=2">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png?v=2">
+  <link rel="shortcut icon" href="assets/favicon.ico?v=2">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png?v=2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=8">
-  <link rel="stylesheet" href="/private/project-shell.css?v=3">
-  <script type="module" src="./site/app.js?v=9"></script>
+  <link rel="stylesheet" href="./site/app.css?v=9">
+  <link rel="stylesheet" href="/family/family-shell.css?v=1">
+  <script type="module" src="./site/app.js?v=10"></script>
 </head>
-<body class="private-project">
+<body class="family-project">
   <section id="authGate" aria-label="Family Storage 身份验证">
     <p id="appLoading" class="project-shell-loading" role="status">加载中</p>
     <div class="auth-gate hidden" id="appError">
       <div class="auth-card">
         <h2 class="auth-title">Family Storage</h2>
         <p class="auth-desc" role="alert"></p>
-        <a href="/private/login/?next=family-storage">前往私人登录</a>
+        <a href="/family/login/?next=family-storage">前往家庭登录</a>
       </div>
     </div>
     <noscript>
@@ -41,7 +41,7 @@
         <div class="auth-card">
           <h2 class="auth-title">Family Storage</h2>
           <p class="auth-desc">请启用 JavaScript 使用 Family Storage。</p>
-          <a href="/private/login/?next=family-storage">前往私人登录</a>
+          <a href="/family/login/?next=family-storage">前往家庭登录</a>
         </div>
       </div>
     </noscript>
@@ -50,13 +50,14 @@
   <div id="storageApp" class="hidden">
     <header class="project-shell-bar">
       <div class="project-shell-identity">
-        <a class="project-shell-action project-shell-home" href="/private/" aria-label="返回私人主页" title="返回私人主页">
+        <a class="project-shell-action project-shell-home" href="/family/" aria-label="返回家庭空间" title="返回家庭空间">
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/>
             <path d="M9 21v-7h6v7"/>
           </svg>
         </a>
         <span class="project-shell-title">Family <b>Storage</b></span>
+        <span class="project-shell-member" id="memberBadge" title="当前登录成员">Z</span>
       </div>
       <nav class="project-shell-tools" aria-label="Family Storage 工具">
         <button type="button" id="addItemBtn" class="project-shell-action primary-action">+ 新增</button>
@@ -126,31 +127,32 @@
         <div class="item-grid" id="noRestockList"></div>
       </section>
 
-      <!-- 视图 4：Obsidian 同步设置 -->
+      <!-- 视图 4：家庭数据同步与备份 -->
       <section class="view-section hidden" id="view-sync" aria-label="同步设置">
         <header class="section-head">
           <div>
-            <h1 class="section-title">Obsidian 同步设置</h1>
-            <p class="section-subtitle">库存数据明文存储在 <code>meta_obsidian/app/family_storage/inventory.md</code>。</p>
+            <h1 class="section-title">家庭数据同步与备份</h1>
+            <p class="section-subtitle">库存数据按成员分片存储在 <code>meta_family/storage/events/</code>，本地使用 SQLite WASM 实时水合并自动归档为 <code>db/family.sqlite</code>。</p>
           </div>
         </header>
 
         <div class="sync-grid">
           <section class="panel-card">
-            <h2 class="panel-title">GitHub 自动回写令牌</h2>
-            <p class="panel-desc">全站私人应用的 Obsidian 回写令牌已统一收口到私人领域 <strong>Profile</strong> 管理。在 Profile 保存 1 次即可跨设备、跨应用自动同步 <code>meta_obsidian</code>。</p>
+            <h2 class="panel-title">家庭仓库回写令牌</h2>
+            <p class="panel-desc">Z &amp; S 家庭应用的 GitHub 回写令牌已统一收口到家庭空间<strong>账号与同步设置</strong>管理（严格仅授权 <code>meta_family</code> 单仓库）。</p>
             <div class="token-status" id="tokenStatus">正在检查回写令牌…</div>
             <div class="form-actions">
-              <a href="/private/settings/" class="btn-primary">前往 Profile 管理回写令牌</a>
+              <a href="/family/settings/" class="btn-primary">前往家庭设置管理令牌</a>
             </div>
           </section>
 
           <section class="panel-card">
-            <h2 class="panel-title">手动操作与备份</h2>
-            <p class="panel-desc">可手动立即推送当前库存到 <code>meta_obsidian</code>，或导出标准 Markdown 表格用于 Obsidian 手动覆盖。</p>
+            <h2 class="panel-title">手动同步与备份导出</h2>
+            <p class="panel-desc">支持从 <code>meta_family</code> 拉取另一位成员的最新库存改动，或导出标准 SQLite 数据库 / Markdown 备份。</p>
             <div class="form-actions">
-              <button type="button" id="syncNowBtn" class="btn-primary">立即写回 meta_obsidian</button>
-              <button type="button" id="exportMdBtn" class="btn-secondary">导出 inventory.md</button>
+              <button type="button" id="syncNowBtn" class="btn-primary">立即拉取最新库存</button>
+              <button type="button" id="exportSqliteBtn" class="btn-secondary">导出 SQLite</button>
+              <button type="button" id="exportMdBtn" class="btn-secondary">导出 Markdown</button>
             </div>
           </section>
         </div>

@@ -1,18 +1,18 @@
 'use strict';
 
-const CACHE_NAME = 'family-storage-shell-v10';
+const CACHE_NAME = 'family-storage-shell-v11';
 const SHELL_URLS = [
   './',
-  './manifest.webmanifest?v=1',
-  './assets/favicon.ico?v=1',
-  './assets/favicon.svg?v=1',
-  './assets/favicon-32.png?v=1',
-  './assets/favicon-16.png?v=1',
-  './assets/icon-180.png?v=1',
-  './assets/icon-192.png?v=1',
-  './assets/icon-512.png?v=1',
-  './site/app.css?v=8',
-  './site/app.js?v=9',
+  './manifest.webmanifest?v=2',
+  './assets/favicon.ico?v=2',
+  './assets/favicon.svg?v=2',
+  './assets/favicon-32.png?v=2',
+  './assets/favicon-16.png?v=2',
+  './assets/icon-180.png?v=2',
+  './assets/icon-192.png?v=2',
+  './assets/icon-512.png?v=2',
+  './site/app.css?v=9',
+  './site/app.js?v=10',
 ];
 
 self.addEventListener('install', (event) => {
@@ -36,7 +36,13 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/private/') || /(\.enc|-key)\.json$/i.test(url.pathname)) return;
+  if (
+    url.pathname.startsWith('/private/')
+    || url.pathname.startsWith('/family/')
+    || /(\.enc|-key)\.json$/i.test(url.pathname)
+  ) {
+    return;
+  }
 
   event.respondWith(
     fetch(request)
