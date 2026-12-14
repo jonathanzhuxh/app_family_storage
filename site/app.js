@@ -81,14 +81,33 @@ async function decryptPat(box) {
   return new TextDecoder().decode(pt);
 }
 
+function maskPat(pat) {
+  if (!pat || pat.length < 10) return '已配置';
+  return `${pat.slice(0, 8)}••••${pat.slice(-4)}`;
+}
+
 async function loadSavedPat() {
   try {
     const raw = localStorage.getItem(LOCAL_PAT_KEY);
-    if (!raw) return '';
-    return await decryptPat(JSON.parse(raw));
-  } catch {
-    return '';
-  }
+    if (raw) {
+      const localPat = await decryptPat(JSON.parse(raw));
+      if (localPat) return localPat;
+    }
+  } catch {}
+  try {
+    const res = await fetch(new URL('write-token.enc.json', archiveBase), { cache: 'no-cache', credentials: 'omit' });
+    if (res.ok) {
+      const sharedPat = await decryptPat(await res.json());
+      if (sharedPat) {
+        try {
+          const box = await encryptPat(sharedPat);
+          localStorage.setItem(LOCAL_PAT_KEY, JSON.stringify(box));
+        } catch {}
+        return sharedPat;
+      }
+    }
+  } catch {}
+  return '';
 }
 
 function updateSyncBadge() {
@@ -99,7 +118,7 @@ function updateSyncBadge() {
   }
   if (tokenStatus) {
     tokenStatus.textContent = hasPat
-      ? '✓ 已加密保存回写令牌，库存变动将自动同步到 meta_obsidian'
+      ? `✓ 已加密保存回写令牌（${maskPat(cachedPat)}），库存变动将自动同步到 meta_obsidian`
       : '未配置回写令牌（当前改动仅保存在本设备浏览器）';
     tokenStatus.classList.toggle('ok', hasPat);
   }
@@ -477,17 +496,77 @@ function bindEvents() {
   document.getElementById('tokenForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const input = document.getElementById('patInput');
+    const saveBtn = document.getElementById('saveTokenBtn');
     const pat = input.value.trim();
-    if (!pat || !patCryptoKey) return;
+    if (!pat) {
+      showToast('请先粘贴 GitHub Personal Access Token', 'error');
+      return;
+    }
+    if (!patCryptoKey) {
+      showToast('加密会话尚未就绪，请刷新页面后重试', 'error');
+      return;
+    }
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = '验证并保存中…';
+    }
     try {
+      const headers = {
+        Authorization: `Bearer ${pat}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      };
+      const checkRes = await fetch(`https://api.github.com/repos/${META_OWNER}/${META_REPO}`, {
+        headers,
+        cache: 'no-store',
+        credentials: 'omit',
+      });
+      if (checkRes.status === 401) throw new Error('令牌无效或已过期（HTTP 401）');
+      if (checkRes.status === 404 || checkRes.status === 403) {
+        throw new Error(`令牌无权访问 ${META_OWNER}/${META_REPO}（HTTP ${checkRes.status}）`);
+      }
+      if (!checkRes.ok) throw new Error(`GitHub 验证失败（HTTP ${checkRes.status}）`);
+
       const box = await encryptPat(pat);
       localStorage.setItem(LOCAL_PAT_KEY, JSON.stringify(box));
       cachedPat = pat;
       input.value = '';
       updateSyncBadge();
-      showToast('回写令牌已加密保存，后续修改将自动同步至 meta_obsidian', 'ok');
-    } catch {
-      showToast('保存令牌失败', 'error');
+
+      // 如该 PAT 同时具备 app_family_storage 写权限，顺带加密上传 write-token.enc.json 实现跨设备/PWA 共享
+      let shared = false;
+      try {
+        const sharedUrl = `https://api.github.com/repos/${META_OWNER}/app_family_storage/contents/write-token.enc.json`;
+        let sha;
+        const g = await fetch(sharedUrl, { headers, cache: 'no-store', credentials: 'omit' });
+        if (g.ok) sha = (await g.json()).sha;
+        const p = await fetch(sharedUrl, {
+          method: 'PUT',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          credentials: 'omit',
+          body: JSON.stringify({
+            message: 'chore: update encrypted Family Storage write token',
+            content: toBase64Utf8(JSON.stringify(box, null, 2) + '\n'),
+            branch: 'main',
+            ...(sha ? { sha } : {}),
+          }),
+        });
+        shared = p.ok;
+      } catch {}
+
+      showToast(
+        shared
+          ? '✓ 令牌验证通过并已跨设备加密同步，后续修改将自动写回 meta_obsidian'
+          : '✓ 令牌验证通过并已加密保存在本设备，后续修改将自动写回 meta_obsidian',
+        'ok',
+      );
+    } catch (err) {
+      showToast(err?.message || '保存令牌失败', 'error');
+    } finally {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = '验证并加密保存';
+      }
     }
   });
 
