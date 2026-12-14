@@ -1,17 +1,15 @@
-import { deriveAppKey, loadArchive } from '/private/envelope.js?v=6';
+import { loadArchive } from '/private/envelope.js?v=6';
 import { clearSession, readSession } from '/private/session.js?v=1';
 import { accessPath } from '/private/routes.js?v=14';
-import { decode, encode, verifyContentKey } from '/private/vault.js?v=4';
+import { verifyContentKey } from '/private/vault.js?v=4';
 import { readLocalVault, readPublishedVault } from '/private/vault-store.js?v=1';
 import { deriveWriteTokenKey, loadSharedWriteToken, maskWriteToken } from '/private/write-token.js?v=1';
 
 const archiveBase = new URL('../', import.meta.url);
 const LOCAL_ITEMS_KEY = 'family-storage:items-v1';
-const LOCAL_PAT_KEY = 'family-storage:pat-box-v1';
 const META_OWNER = 'jonathanzhuxh';
 const META_REPO = 'meta_obsidian';
 const META_PATH = 'app/family_storage/inventory.md';
-const PAT_AAD = new TextEncoder().encode('family-storage/github-pat-v1');
 
 const authGate = document.getElementById('authGate');
 const storageApp = document.getElementById('storageApp');
@@ -26,7 +24,6 @@ let categories = [];
 let activeTab = 'inventory';
 let selectedCategory = '';
 let searchQuery = '';
-let patCryptoKey = null;
 let cachedPat = '';
 let standaloneLock = null;
 let toastTimer = null;
@@ -118,57 +115,17 @@ function readLocalItems() {
   }
 }
 
-async function encryptPat(pat) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const buf = new TextEncoder().encode(pat);
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: PAT_AAD }, patCryptoKey, buf);
-  return { iv: encode(iv), ct: encode(new Uint8Array(ct)) };
-}
-
-async function decryptPat(box) {
-  if (!box?.iv || !box?.ct || !patCryptoKey) return '';
-  const pt = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: decode(box.iv), additionalData: PAT_AAD },
-    patCryptoKey,
-    decode(box.ct),
-  );
-  return new TextDecoder().decode(pt);
-}
-
-function maskPat(pat) {
-  if (!pat || pat.length < 10) return '已配置';
-  return `${pat.slice(0, 8)}••••${pat.slice(-4)}`;
-}
-
 async function loadSavedPat(sharedTokenKey) {
-  if (sharedTokenKey) {
-    try {
-      const unified = await loadSharedWriteToken(sharedTokenKey);
-      if (unified.token) return { token: unified.token, unified: true };
-    } catch {}
+  try {
+    localStorage.removeItem('family-storage:pat-box-v1');
+  } catch {}
+  if (!sharedTokenKey) return '';
+  try {
+    const unified = await loadSharedWriteToken(sharedTokenKey);
+    return unified.token || '';
+  } catch {
+    return '';
   }
-  // 兼容存量单应用令牌，待 Profile 配置统一令牌后自动切换
-  try {
-    const raw = localStorage.getItem(LOCAL_PAT_KEY);
-    if (raw) {
-      const localPat = await decryptPat(JSON.parse(raw));
-      if (localPat) return { token: localPat, unified: false };
-    }
-  } catch {}
-  try {
-    const res = await fetch(new URL('write-token.enc.json', archiveBase), { cache: 'no-cache', credentials: 'omit' });
-    if (res.ok) {
-      const sharedPat = await decryptPat(await res.json());
-      if (sharedPat) {
-        try {
-          const box = await encryptPat(sharedPat);
-          localStorage.setItem(LOCAL_PAT_KEY, JSON.stringify(box));
-        } catch {}
-        return { token: sharedPat, unified: false };
-      }
-    }
-  } catch {}
-  return { token: '', unified: false };
 }
 
 function updateSyncBadge() {
@@ -863,7 +820,6 @@ async function startStandalone() {
     items = [];
     categories = [];
     cachedPat = '';
-    patCryptoKey = null;
     storageApp.classList.add('hidden');
     authGate.classList.remove('hidden');
     loading.classList.remove('hidden');
@@ -896,10 +852,8 @@ async function startStandalone() {
       return;
     }
 
-    patCryptoKey = await deriveAppKey(session.rawKey, 'family-storage');
     const sharedTokenKey = await deriveWriteTokenKey(session.rawKey);
-    const loadedPat = await loadSavedPat(sharedTokenKey);
-    cachedPat = loadedPat.token;
+    cachedPat = await loadSavedPat(sharedTokenKey);
 
     const opened = await loadArchive(session.rawKey, 'family-storage', archiveBase);
     if (concealed) return;
