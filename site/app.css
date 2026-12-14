@@ -325,6 +325,8 @@ code {
 
 .select-input,
 .text-input {
+  width: 100%;
+  min-width: 0;
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid var(--border);
@@ -599,9 +601,9 @@ code {
 .token-status.ok { background: var(--ok-soft); color: var(--ok); }
 
 .stack-form { display: flex; flex-direction: column; gap: 14px; }
-.field-label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--heading); }
-.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.field-row.three-col { grid-template-columns: 1fr 1fr 1fr; }
+.field-label { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; color: var(--heading); }
+.field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.field-row.three-col { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .form-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 
 /* ---------------- 弹窗 ---------------- */
@@ -616,8 +618,9 @@ code {
 }
 
 .modal-card {
-  width: min(480px, 100%);
+  width: min(500px, 100%);
   max-height: 92vh;
+  overflow-x: hidden;
   overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -630,10 +633,16 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   margin-bottom: 16px;
 }
+.modal-head .panel-title { margin: 0; }
 
 .icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   width: 44px;
   height: 44px;
   border-radius: var(--radius-md);
@@ -665,7 +674,7 @@ code {
   align-items: center;
   gap: 8px;
 }
-.category-select-row .select-input { flex: 1; min-width: 0; }
+.category-select-row .select-input { flex: 1 1 0%; width: auto; min-width: 0; }
 
 .quick-category-box {
   display: flex;
@@ -673,7 +682,7 @@ code {
   gap: 8px;
   margin-top: 6px;
 }
-.quick-category-box .text-input { flex: 1; min-width: 0; }
+.quick-category-box .text-input { flex: 1 1 0%; width: auto; min-width: 0; }
 
 .category-add-form {
   display: flex;
@@ -681,7 +690,7 @@ code {
   gap: 8px;
   margin-bottom: 16px;
 }
-.category-add-form .text-input { flex: 1; min-width: 0; }
+.category-add-form .text-input { flex: 1 1 0%; width: auto; min-width: 0; }
 
 .category-manage-list {
   list-style: none;
