@@ -1,8 +1,9 @@
-import { deriveAppKey, loadArchive } from '/private/envelope.js?v=5';
+import { deriveAppKey, loadArchive } from '/private/envelope.js?v=6';
 import { clearSession, readSession } from '/private/session.js?v=1';
-import { accessPath } from '/private/routes.js?v=13';
+import { accessPath } from '/private/routes.js?v=14';
 import { decode, encode, verifyContentKey } from '/private/vault.js?v=4';
 import { readLocalVault, readPublishedVault } from '/private/vault-store.js?v=1';
+import { deriveWriteTokenKey, loadSharedWriteToken, maskWriteToken } from '/private/write-token.js?v=1';
 
 const archiveBase = new URL('../', import.meta.url);
 const LOCAL_ITEMS_KEY = 'family-storage:items-v1';
@@ -139,12 +140,19 @@ function maskPat(pat) {
   return `${pat.slice(0, 8)}••••${pat.slice(-4)}`;
 }
 
-async function loadSavedPat() {
+async function loadSavedPat(sharedTokenKey) {
+  if (sharedTokenKey) {
+    try {
+      const unified = await loadSharedWriteToken(sharedTokenKey);
+      if (unified.token) return { token: unified.token, unified: true };
+    } catch {}
+  }
+  // 兼容存量单应用令牌，待 Profile 配置统一令牌后自动切换
   try {
     const raw = localStorage.getItem(LOCAL_PAT_KEY);
     if (raw) {
       const localPat = await decryptPat(JSON.parse(raw));
-      if (localPat) return localPat;
+      if (localPat) return { token: localPat, unified: false };
     }
   } catch {}
   try {
@@ -156,11 +164,11 @@ async function loadSavedPat() {
           const box = await encryptPat(sharedPat);
           localStorage.setItem(LOCAL_PAT_KEY, JSON.stringify(box));
         } catch {}
-        return sharedPat;
+        return { token: sharedPat, unified: false };
       }
     }
   } catch {}
-  return '';
+  return { token: '', unified: false };
 }
 
 function updateSyncBadge() {
@@ -171,8 +179,8 @@ function updateSyncBadge() {
   }
   if (tokenStatus) {
     tokenStatus.textContent = hasPat
-      ? `✓ 已加密保存回写令牌（${maskPat(cachedPat)}），库存变动将自动同步到 meta_obsidian`
-      : '未配置回写令牌（当前改动仅保存在本设备浏览器）';
+      ? `✓ 已启用回写令牌（${maskWriteToken(cachedPat)}），库存变动将自动同步到 meta_obsidian`
+      : '未配置统一回写令牌（请前往 Profile 保存一次，全站私人应用自动共享）';
     tokenStatus.classList.toggle('ok', hasPat);
   }
 }
@@ -813,93 +821,9 @@ function bindEvents() {
     }
   });
 
-  document.getElementById('tokenForm')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const input = document.getElementById('patInput');
-    const saveBtn = document.getElementById('saveTokenBtn');
-    const pat = input.value.trim();
-    if (!pat) {
-      showToast('请先粘贴 GitHub Personal Access Token', 'error');
-      return;
-    }
-    if (!patCryptoKey) {
-      showToast('加密会话尚未就绪，请刷新页面后重试', 'error');
-      return;
-    }
-    if (saveBtn) {
-      saveBtn.disabled = true;
-      saveBtn.textContent = '验证并保存中…';
-    }
-    try {
-      const headers = {
-        Authorization: `Bearer ${pat}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-      };
-      const checkRes = await fetch(`https://api.github.com/repos/${META_OWNER}/${META_REPO}`, {
-        headers,
-        cache: 'no-store',
-        credentials: 'omit',
-      });
-      if (checkRes.status === 401) throw new Error('令牌无效或已过期（HTTP 401）');
-      if (checkRes.status === 404 || checkRes.status === 403) {
-        throw new Error(`令牌无权访问 ${META_OWNER}/${META_REPO}（HTTP ${checkRes.status}）`);
-      }
-      if (!checkRes.ok) throw new Error(`GitHub 验证失败（HTTP ${checkRes.status}）`);
-
-      const box = await encryptPat(pat);
-      localStorage.setItem(LOCAL_PAT_KEY, JSON.stringify(box));
-      cachedPat = pat;
-      input.value = '';
-      updateSyncBadge();
-
-      // 如该 PAT 同时具备 app_family_storage 写权限，顺带加密上传 write-token.enc.json 实现跨设备/PWA 共享
-      let shared = false;
-      try {
-        const sharedUrl = `https://api.github.com/repos/${META_OWNER}/app_family_storage/contents/write-token.enc.json`;
-        let sha;
-        const g = await fetch(sharedUrl, { headers, cache: 'no-store', credentials: 'omit' });
-        if (g.ok) sha = (await g.json()).sha;
-        const p = await fetch(sharedUrl, {
-          method: 'PUT',
-          headers: { ...headers, 'Content-Type': 'application/json' },
-          credentials: 'omit',
-          body: JSON.stringify({
-            message: 'chore: update encrypted Family Storage write token',
-            content: toBase64Utf8(JSON.stringify(box, null, 2) + '\n'),
-            branch: 'main',
-            ...(sha ? { sha } : {}),
-          }),
-        });
-        shared = p.ok;
-      } catch {}
-
-      showToast(
-        shared
-          ? '✓ 令牌验证通过并已跨设备加密同步，后续修改将自动写回 meta_obsidian'
-          : '✓ 令牌验证通过并已加密保存在本设备，后续修改将自动写回 meta_obsidian',
-        'ok',
-      );
-    } catch (err) {
-      showToast(err?.message || '保存令牌失败', 'error');
-    } finally {
-      if (saveBtn) {
-        saveBtn.disabled = false;
-        saveBtn.textContent = '验证并加密保存';
-      }
-    }
-  });
-
-  document.getElementById('clearTokenBtn')?.addEventListener('click', () => {
-    localStorage.removeItem(LOCAL_PAT_KEY);
-    cachedPat = '';
-    updateSyncBadge();
-    showToast('已清除本设备的回写令牌');
-  });
-
   document.getElementById('syncNowBtn')?.addEventListener('click', () => {
     if (!cachedPat) {
-      showToast('请先在左侧保存 GitHub 回写令牌', 'error');
+      showToast('请先前往 Profile 保存统一回写令牌', 'error');
       return;
     }
     writeBackToMetaObsidian();
@@ -973,7 +897,9 @@ async function startStandalone() {
     }
 
     patCryptoKey = await deriveAppKey(session.rawKey, 'family-storage');
-    cachedPat = await loadSavedPat();
+    const sharedTokenKey = await deriveWriteTokenKey(session.rawKey);
+    const loadedPat = await loadSavedPat(sharedTokenKey);
+    cachedPat = loadedPat.token;
 
     const opened = await loadArchive(session.rawKey, 'family-storage', archiveBase);
     if (concealed) return;

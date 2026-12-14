@@ -22,9 +22,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=7">
+  <link rel="stylesheet" href="./site/app.css?v=8">
   <link rel="stylesheet" href="/private/project-shell.css?v=3">
-  <script type="module" src="./site/app.js?v=7"></script>
+  <script type="module" src="./site/app.js?v=8"></script>
 </head>
 <body class="private-project">
   <section id="authGate" aria-label="Family Storage 身份验证">
@@ -138,18 +138,11 @@
         <div class="sync-grid">
           <section class="panel-card">
             <h2 class="panel-title">GitHub 自动回写令牌</h2>
-            <p class="panel-desc">配置仅授权 <code>jonathanzhuxh/meta_obsidian</code>（Contents 读写权限）的 Fine-Grained PAT。令牌使用你的私人领域密钥加密保存在本设备，每次调整库存都会自动提交到 <code>meta_obsidian</code> 并触发加密构建。</p>
-            <div class="token-status" id="tokenStatus">未配置回写令牌</div>
-            <form id="tokenForm" class="stack-form">
-              <label class="field-label">
-                <span>GitHub Personal Access Token</span>
-                <input type="password" id="patInput" class="text-input" placeholder="github_pat_..." autocomplete="off" required>
-              </label>
-              <div class="form-actions">
-                <button type="submit" id="saveTokenBtn" class="btn-primary">验证并加密保存</button>
-                <button type="button" id="clearTokenBtn" class="btn-secondary">清除令牌</button>
-              </div>
-            </form>
+            <p class="panel-desc">全站私人应用的 Obsidian 回写令牌已统一收口到私人领域 <strong>Profile</strong> 管理。在 Profile 保存 1 次即可跨设备、跨应用自动同步 <code>meta_obsidian</code>。</p>
+            <div class="token-status" id="tokenStatus">正在检查回写令牌…</div>
+            <div class="form-actions">
+              <a href="/private/settings/" class="btn-primary">前往 Profile 管理回写令牌</a>
+            </div>
           </section>
 
           <section class="panel-card">
