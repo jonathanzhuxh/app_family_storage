@@ -1,4 +1,4 @@
-import { clearSession, readSession } from '/family/session.js?v=2';
+import { clearSession, readSession } from '/family/session.js?v=3';
 import { accessPath } from '/family/routes.js?v=1';
 import { deriveFamilyTokenKey, loadFamilyWriteToken, maskWriteToken } from '/family/write-token.js?v=1';
 import {
@@ -7,7 +7,7 @@ import {
   loadSqlJs,
   parseJsonl,
   queryRows,
-} from '/family/family-db.js?v=1';
+} from '/family/family-db.js?v=3';
 
 const archiveBase = new URL('../', import.meta.url);
 const authGate = document.getElementById('authGate');
@@ -980,6 +980,7 @@ async function startStandalone() {
       location.replace(accessPath('family-storage'));
     };
 
+    const sqlPromise = loadSqlJs();
     session = await readSession();
     if (concealed) return;
     if (!session || session.expires <= Date.now()) {
@@ -999,7 +1000,7 @@ async function startStandalone() {
     }
 
     familyStore = new FamilyGitHubStore(cachedPat, currentMember);
-    sqlJs = await loadSqlJs();
+    sqlJs = await sqlPromise;
     if (concealed) return;
 
     const hasCache = await loadFromCacheFirst();
