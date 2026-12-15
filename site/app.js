@@ -1,4 +1,4 @@
-import { clearSession, readSession } from '/family/session.js?v=1';
+import { clearSession, readSession } from '/family/session.js?v=2';
 import { accessPath } from '/family/routes.js?v=1';
 import { deriveFamilyTokenKey, loadFamilyWriteToken, maskWriteToken } from '/family/write-token.js?v=1';
 import {
@@ -916,7 +916,7 @@ async function startStandalone() {
     }
 
     currentMember = session.member;
-    if (memberBadge) memberBadge.textContent = currentMember;
+    if (memberBadge) memberBadge.textContent = session.username || currentMember;
 
     const familyTokenKey = await deriveFamilyTokenKey(session.rawKey);
     const loadedToken = await loadFamilyWriteToken(familyTokenKey);
