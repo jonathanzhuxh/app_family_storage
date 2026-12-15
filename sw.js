@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'family-storage-shell-v12';
+const CACHE_NAME = 'family-storage-shell-v13';
 const SHELL_URLS = [
   './',
   './manifest.webmanifest?v=2',
@@ -12,7 +12,7 @@ const SHELL_URLS = [
   './assets/icon-192.png?v=2',
   './assets/icon-512.png?v=2',
   './site/app.css?v=10',
-  './site/app.js?v=10',
+  './site/app.js?v=11',
 ];
 
 self.addEventListener('install', (event) => {

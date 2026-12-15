@@ -36,6 +36,7 @@ let standaloneLock = null;
 let toastTimer = null;
 let syncInFlight = false;
 let syncQueued = false;
+let syncDebounceTimer = null;
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -209,7 +210,38 @@ function serializeInventoryMarkdown(list, catList = categories) {
   return [...header, ...rows, ''].join('\n');
 }
 
+function upsertItemInSqlite(item, ev) {
+  if (!sqliteDb) return;
+  try {
+    sqliteDb.run(
+      'UPDATE storage_items SET stock = ?, stock_note = ?, opened = ?, opened_note = ?, updated_at = ?, updated_by = ? WHERE id = ?',
+      [
+        Number(item.qty || 0),
+        item.qtyDetail || '',
+        Number(item.openedQty || 0),
+        item.openedDetail || '',
+        ev?.updated_at || new Date().toISOString(),
+        ev?.updated_by || currentMember,
+        item.id,
+      ],
+    );
+  } catch {
+    rehydrateFromEvents();
+  }
+}
+
+function scheduleDebouncedFlush(delayMs = 450) {
+  clearTimeout(syncDebounceTimer);
+  updateSyncBadge('待同步…');
+  syncDebounceTimer = setTimeout(() => {
+    syncDebounceTimer = null;
+    flushEventsToMetaFamily({ silent: true });
+  }, delayMs);
+}
+
 async function flushEventsToMetaFamily({ silent = false } = {}) {
+  clearTimeout(syncDebounceTimer);
+  syncDebounceTimer = null;
   if (!familyStore || !pendingEvents.length) return;
   if (syncInFlight) {
     syncQueued = true;
@@ -447,7 +479,7 @@ function renderItemGrid(listEl, list, emptyMsg) {
       const isLow = isLowStock(it);
       const minText = it.minQty > 0 ? `总阈值 ${escapeHtml(it.minQty)}` : '不补货';
       return `
-        <article class="item-card${isLow ? ' is-low' : ''}">
+        <article class="item-card${isLow ? ' is-low' : ''}" data-item-id="${escapeHtml(it.id)}">
           <div class="item-top">
             <div>
               <h2 class="item-name">${escapeHtml(it.name)}</h2>
@@ -471,7 +503,7 @@ function renderItemGrid(listEl, list, emptyMsg) {
                 </div>
                 <div class="qty-stepper">
                   <button type="button" class="step-btn" data-field="qty" data-delta="-1" data-id="${escapeHtml(it.id)}" aria-label="减少库存"${it.qty <= 0 ? ' disabled' : ''}>−</button>
-                  <div class="qty-readout">${escapeHtml(it.qty)} <span class="qty-unit">${escapeHtml(it.unit)}</span></div>
+                  <div class="qty-readout" data-readout="qty">${escapeHtml(it.qty)} <span class="qty-unit">${escapeHtml(it.unit)}</span></div>
                   <button type="button" class="step-btn" data-field="qty" data-delta="1" data-id="${escapeHtml(it.id)}" aria-label="增加库存">+</button>
                 </div>
               </div>
@@ -485,7 +517,7 @@ function renderItemGrid(listEl, list, emptyMsg) {
                 </div>
                 <div class="qty-stepper">
                   <button type="button" class="step-btn" data-field="openedQty" data-delta="-1" data-id="${escapeHtml(it.id)}" aria-label="减少拆封"${it.openedQty <= 0 ? ' disabled' : ''}>−</button>
-                  <div class="qty-readout">${escapeHtml(it.openedQty)} <span class="qty-unit">${escapeHtml(it.unit)}</span></div>
+                  <div class="qty-readout" data-readout="openedQty">${escapeHtml(it.openedQty)} <span class="qty-unit">${escapeHtml(it.unit)}</span></div>
                   <button type="button" class="step-btn" data-field="openedQty" data-delta="1" data-id="${escapeHtml(it.id)}" aria-label="增加拆封">+</button>
                 </div>
               </div>
@@ -506,8 +538,22 @@ function renderItemGrid(listEl, list, emptyMsg) {
       const next = Math.max(0, current + Number(btn.dataset.delta));
       if (next === current) return;
       item[field] = next;
-      const label = field === 'openedQty' ? '拆封' : '库存';
-      enqueueAndSync([itemToEvent(item, 'upsert')], `已更新「${item.name}」${label}为 ${next} ${item.unit}`);
+      updateItemCardDom(item);
+      const ev = itemToEvent(item, 'upsert');
+      storageEvents.push(ev);
+      pendingEvents.push(ev);
+      upsertItemInSqlite(item, ev);
+      const statsEl = document.getElementById('inventoryStats');
+      if (statsEl) {
+        statsEl.textContent = `共 ${items.length} 种日用品 · ${categories.length} 个分类 · ${getLowStockItems().length} 项低库存待补货`;
+      }
+      renderRestock();
+      if (familyStore) {
+        scheduleDebouncedFlush(450);
+      } else {
+        const label = field === 'openedQty' ? '拆封' : '库存';
+        showToast(`已更新「${item.name}」${label}为 ${next} ${item.unit}`, 'ok');
+      }
     });
   });
 
@@ -530,12 +576,12 @@ function renderItemGrid(listEl, list, emptyMsg) {
       const ev = itemToEvent(item, 'upsert');
       storageEvents.push(ev);
       pendingEvents.push(ev);
-      rehydrateFromEvents();
+      upsertItemInSqlite(item, ev);
       renderRestock();
       if (listEl.id === 'inventoryList') renderNoRestock();
       else renderInventory();
       if (familyStore) {
-        flushEventsToMetaFamily();
+        scheduleDebouncedFlush(450);
       } else {
         showToast(`已保存「${item.name}」${label}`, 'ok');
       }
@@ -548,6 +594,29 @@ function renderItemGrid(listEl, list, emptyMsg) {
 
   listEl.querySelectorAll('[data-delete]').forEach((btn) => {
     btn.addEventListener('click', () => deleteItem(btn.dataset.delete));
+  });
+}
+
+function updateItemCardDom(item) {
+  const isLow = isLowStock(item);
+  const unitHtml = escapeHtml(item.unit);
+  document.querySelectorAll(`.item-card[data-item-id="${CSS.escape(item.id)}"]`).forEach((card) => {
+    card.classList.toggle('is-low', isLow);
+    const badges = card.querySelector('.item-badges');
+    if (badges) {
+      const existingLow = badges.querySelector('.badge-low');
+      if (isLow && !existingLow) {
+        badges.insertAdjacentHTML('beforeend', '<span class="badge badge-low">低库存</span>');
+      } else if (!isLow && existingLow) {
+        existingLow.remove();
+      }
+    }
+    for (const field of ['qty', 'openedQty']) {
+      const readout = card.querySelector(`.qty-readout[data-readout="${field}"]`);
+      if (readout) readout.innerHTML = `${escapeHtml(item[field])} <span class="qty-unit">${unitHtml}</span>`;
+      const decBtn = card.querySelector(`.step-btn[data-field="${field}"][data-delta="-1"]`);
+      if (decBtn) decBtn.disabled = item[field] <= 0;
+    }
   });
 }
 
@@ -880,10 +949,13 @@ async function startStandalone() {
   let timer;
   const conceal = () => {
     clearTimeout(timer);
+    clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = null;
     concealed = true;
     items = [];
     categories = [];
     storageEvents = [];
+    pendingEvents = [];
     cachedPat = '';
     familyStore = null;
     if (sqliteDb) {
